@@ -1,0 +1,209 @@
+# Behavior-Response Dual Latent Space v3
+# (V_G MCTS planning + n-step MVE Q_Omega + HyperHead Q_L CRN lookahead + Posterior Q-avg + RecLocalChannel)
+dual_latent:
+  # Zone 1: World & Behavior
+  ensemble_size: 5
+  env_layers: [256, 256]
+  env_lr: 0.001
+  env_reward_lr: 0.01
+  env_batch: 64
+  env_memory: 200000
+  env_hist_memory: 100000
+  env_hist_frac: 0.3
+  z_dim: 16
+  dg_gru_hidden: 64
+  dl_hidden: [64, 64]
+  dg_lr: 0.001
+  dg_batch_episodes: 32
+  lambda_z: 0.001
+
+  # Local visible-teammate event channel (RecLocalChannel)
+  use_local_channel: true
+  local_ch_gru_hidden: 32
+  loc_ev_lr: 0.001
+  loc_ev_batch: 24
+  loc_ev_steps_per_update: 1
+  init_loc_ev_steps: 100
+  lambda_loc_masked: 1.0
+  loglik_eps: 0.01
+  lam_init: 1.0
+
+  # Zone 2A: Privileged MCTS Planner & V_G
+  use_vg_mcts: true
+  mcts_iterations: 80
+  mcts_cp: 1.41
+  mcts_max_depth: 5
+  rollout_depth: 3
+  n_warm: 20
+  leaf: vg
+  eta: 0.25
+  plan_prob_early: 0.25
+  plan_takeoff_steps: 200000
+  plan_prob_late: 0.015
+  vg_hidden: 64
+  vg_head_hidden: 32
+  vg_hyper_hidden: 64
+  vg_lr: 0.001
+  vg_batch: 32
+  vg_z_noise: 0.05
+  vg_target_update: 100
+  vg_memory_steps: 30000
+  vg_max_steps_per_ep: 32
+
+  # Zone 2B: Independent n-step MVE ResponseCritic & Stage-Frozen SVD
+  response_dim: 12
+  q_omega_hidden: [128, 128]
+  q_omega_lr: 0.001
+  q_omega_batch: 96
+  q_omega_ep_batch: 16
+  q_omega_nstep: 5
+  q_omega_mc: 4
+  q_omega_tau: 0.02
+  q_omega_target_mode: mve        # mve | mcts_root | hybrid
+  q_omega_mcts_weight: 0.5
+  ref_size: 512
+  svd_energy_thresh: 0.98
+  svd_upgrade_step: 60000
+  svd_upgrade_min_plan: 60
+  svd_periodic_refit: false
+  svd_refit_every: 100000
+  svd_refit_energy_loss: 0.20
+  svd_refit_cooldown: 100000
+  svd_use_target: false
+  svd_recenter_a_bar: false
+  y_ema_alpha: 0.1
+  sigma_frac: 0.1
+  sigma_y0: 0.05
+  g_omega_hidden: [64, 64]
+  g_omega_lr: 0.001
+  g_omega_steps: 60
+
+  # Gated & Regret-Driven Imagined Expansion
+  use_imagined: true
+  freeze_dg_on_imagine: true
+  dg_freeze_mode: full              # full | kl_retention
+  lambda_dg_kl: 1.0
+  dg_freeze_on_plateau: false
+  dg_plateau_window: 100000
+  dg_plateau_delta: 0.008
+  dg_plateau_max_steps: 550000
+  imagine_min_steps: 200000
+  imagine_min_plan_eps: 100
+  imagine_pred_acc_thresh: 0.90
+  imagine_rew_loss_thresh: 0.05
+  imagine_dg_acc_thresh: 0.78
+  imagine_vg_loss_thresh: 0.08
+  imagine_check_every: 2000
+  imagine_mode: forward           # forward | reverse | both
+  imagine_metric: response        # response | behavior
+  max_imagined: 12
+  imagine_per_round: 4
+  imagine_candidates: 64
+  imagine_eps: 0.05
+  prune_nov_ratio: 0.5
+  imagine_q_steps: 30
+  img_pool_size: 64
+  img_pool_q_eps: 0.15
+  img_pool_q_horizon: 25
+  support_u_mult: 2.0
+  max_entropy_ratio: 0.995
+  w_img_max: 0.4
+  variant_min_episodes: 64
+  variant_regret_episodes: 4
+  vg_img_plan_every: 10000
+  vg_img_episodes: 4
+  vg_img_mcts_iterations: 80
+  vg_img_memory_steps: 15000
+
+  # Zone 3: Local Inference (normalized u/v, anchor CE + InfoNCE + L_Y + L_DL)
+  use_s_net_slow: false
+  s_net_slow_tau: 0.005
+  id_hidden: 64
+  score_dim: 64
+  tau_init: 0.25
+  calibrate_tau: false
+  inf_lr: 0.001
+  inf_batch: 24
+  inf_negatives: 32
+  lambda_ce: 1.0
+  lambda_nce: 0.2
+  lambda_y: 0.1
+  lambda_dl: 0.5
+  inf_model_frac_max: 0.45
+  dual_beta: 0.0
+  infer_mode: response_expectation  # response_expectation | behavior_mean | direct_regression
+  kappa: 0.05
+  n_particles: 16
+  particle_steps: 5
+  particle_lr: 0.1
+
+  # Zone 4: Local Control (QLocal HyperHead + CRN n-step lookahead)
+  shared_local_gru: false
+  c_hidden: 64
+  q_condition: hyper              # hyper | concat
+  ql_head_hidden: 32
+  ql_hyper_hidden: 64
+  ql_lr: 0.001
+  ql_batch: 16
+  q_target_states: 256
+  ql_nstep: 5
+  q_all_samples: 4
+  q_cont_samples: 4
+  q_target_chunk: 256
+  q_gap_weight: 1.0
+  ql_target_update: 100
+  ql_y_source: inferred           # inferred | true | zero
+  ql_tail_source: vg              # vg | ql
+  ql_real_taken_action: false
+  ql_cf_weight: 0.25
+  ql_shaping_weight: 0.0
+  ql_use_u_trunc: true
+  gamma: 0.95
+  reward_mode: capture            # capture (0/1 internal scale) | env
+  reward_scale: 0.01
+
+  # Imagined Rollouts, Replay & Continuous Schedule
+  img_horizon: 40
+  img_eps: 0.25
+  img_step_decay: 1.0
+  img_batch_frac_max: 0.25
+  img_ramp_steps: 200000
+  u_trunc_default: 0.35
+  u_trunc_mult: 3.0
+  real_recent_episodes: 2000
+  real_hist_episodes: 6000
+  team_pool_episodes: 1000
+  local_replay_steps: 100000
+  hist_real_frac: 0.35
+  img_buffer_episodes: 1536
+
+  warmup_steps: 2000
+  init_env_steps: 200
+  init_dg_steps: 200
+  init_q_omega_steps: 150
+  init_g_omega_steps: 100
+  init_imagine_rounds: 1
+  init_img_episodes: 64
+  init_inf_steps: 200
+  init_ql_steps: 60
+
+  env_update_every: 60
+  env_steps_per_update: 1
+  dg_steps_per_update: 2
+  q_omega_update_every: 100
+  q_omega_steps_per_update: 1
+  label_refresh_every: 5000
+  g_omega_steps_per_update: 20
+  imagine_every: 50000
+  img_rollout_every: 2000
+  img_episodes_per_update: 24
+  inf_update_every: 60
+  inf_steps_per_update: 1
+  ql_update_every: 60
+  ql_steps_per_update: 1
+  actor_refresh_every: 250
+
+  eval_conditions: [L]
+  eps_start: 1.0
+  eps_end: 0.05
+  eps_anneal_steps: 50000

@@ -1,0 +1,28 @@
+# ODITS-style continuous hand-coded pool on Pursuit 8x8 (3 train types -> 1 held-out type D)
+base: [pursuit8_exp1.yaml, dual_latent.yaml]
+experiment: odits_h
+total_steps: 100000
+eval_every: 10000
+eval_set: all
+n_eval: 32
+eval_workers: 4
+
+odits:
+  batch_size: 32
+  update_every: episode
+  min_episodes: 32
+  buffer_episodes: 2000
+  eps_anneal_steps: 20000
+  target_update: 200
+  mi_detach_c: true
+  mi_q_input: cb
+  mi_c_shuffle: none
+  mi_diag: true
+  mi_diag_every: 50
+
+teamster:
+  eval_conditions: [L]
+  final_exploration_timestep: 20000
+
+plastic_policy:
+  final_exploration_timestep: 20000

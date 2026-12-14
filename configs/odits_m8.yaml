@@ -1,0 +1,36 @@
+# ODITS-style continuous MARL-pool experiment on Pursuit 8x8 (no sessions/rounds)
+# 15 screened MARL policies -> 8 train / 7 test; per-episode uniform training team sampling;
+# 4.5M total real interaction steps matching ODITS (Gu et al., ICLR 2022, §5.1 & Appendix A.2.1).
+base: [pursuit8_exp1.yaml, dual_latent.yaml]
+experiment: odits_m
+total_steps: 4500000
+eval_every: 100000
+eval_set: all
+n_eval: 64
+eval_workers: 8
+
+odits:
+  batch_size: 128
+  update_every: episode
+  min_episodes: 128
+  buffer_episodes: 5000
+  eps_anneal_steps: 50000
+  target_update: 200
+  mi_detach_c: true
+  mi_q_input: cb
+  mi_c_shuffle: none
+  mi_diag: true
+  mi_diag_every: 50
+  save_model: true
+
+teamster:
+  eval_conditions: [L]
+  final_exploration_timestep: 50000
+
+plastic_policy:
+  final_exploration_timestep: 50000
+
+recbayes:
+  lr: 0.001
+  ppo_epochs: 20
+  rollout_steps: 500

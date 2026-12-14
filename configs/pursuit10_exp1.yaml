@@ -1,0 +1,23 @@
+# Pursuit 10x10, experiment 1 (design doc 3 of 2026-11-24; algorithm = design doc 2 of 2026-11-24).
+# Everything as the full 5x5 run (pursuit_full_exp1.yaml: T = 10,000, checkpoint every 5 % (agreed
+# 2026-11-25), N_eval = 64, Ours-G only at session ends, TEAMSTER masked) except the world and our method:
+#   world 10x10 (TEAMSTER section 5.5), local view 5x5
+#   ours: slot encoder compared with the library keys (local_id proto | key), labels b^G;
+#         b^G re-scored on the hold-out data (belief_rule holdout);
+#         V_G head generated from the per-slot soft keys, trunk reads [phi(x); W_G k_bar(z_hat^G)]
+base: pursuit_full_exp1.yaml
+experiment: exp1
+
+spec:
+  world_size: [10, 10]
+  view_radius: 2               # 5x5 local view
+
+ours:
+  local_id: proto              # proto (method 1: softmax(-||e - k||^2 / tau), cross-entropy) | key (method 2: regression to the key, projection)
+  proto_tau: 0.05              # [default] method 1 temperature; squared key distances lie in [0, 2]
+  proj_iters: 100              # method 2: projected-gradient iterations onto the hull of the keys
+  vg_cond: slots               # slots (doc 2, section 2.10) | kbar (previous structure)
+  vg_kbar_dim: 8               # width of W_G k_bar in the V_G trunk
+  belief_rule: holdout         # b^G re-scored every U steps on the hold-out data with the current models (doc 2,
+                               # section 2.4); pw = polynomial weights online (locks onto the nearest library
+                               # type when a new type appears, pilot 2026-11-25)

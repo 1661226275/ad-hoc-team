@@ -1,0 +1,130 @@
+# Experiment 1 (sample efficiency + retention), Pursuit 5x5, first run.
+# Values marked [TEAMSTER] come from the official pursuit-domain/config.yaml / run.py.
+# Values marked [default] are my first-run defaults for items the design documents leave
+# to a pre-check (design doc 3, section 10).
+
+experiment: exp1
+env: pursuit
+steps_per_session: 5000        # T [TEAMSTER]
+n_eval: 16                     # evaluation episodes per team per checkpoint [default]
+eval_workers: 12
+reference_episodes: 200
+
+spec:
+  world_size: [5, 5]
+  view_radius: 1               # 3x3 local view
+  max_steps: 150               # episode cap, PURSUIT_MAX [TEAMSTER]; also used in training
+  gamma: 0.95
+
+teamster:
+  mcts_iterations: 300         # [TEAMSTER]
+  mcts_cp: 1.41
+  mcts_gamma: 0.95
+  eta: 0.25
+  lr: 0.001
+  batch_size: 32
+  memory_size: 15000
+  env_layers: [256, 256]
+  team_layers: [48, 48]
+  start_exploration_rate: 0.5
+  end_exploration_rate: 0.005
+  final_exploration_timestep: 5000
+  official_stale_env_cache: false
+
+ours:
+  # planner (design doc 2, section 3.2)
+  mcts_iterations: 300         # [TEAMSTER]
+  mcts_cp: 1.41
+  mcts_gamma: 0.95
+  mcts_max_depth: 5            # tree depth cap (= official rollout depth)
+  rollout_depth: 5
+  n_warm: 20                   # planning episodes with random-rollout leaves [default]
+  eta: 0.25
+  # models
+  lr: 0.001
+  batch_size: 32
+  memory_size: 15000
+  env_layers: [256, 256]
+  teammate_layers: [48, 48]
+  # library (section 2)
+  ref_size: 64                 # R [default]
+  type_cache: 15000            # B [default]
+  holdout_frac: 0.2
+  min_holdout: 20              # hold-out samples needed before a provisional classification
+  delta_quantile: 0.95
+  refit_steps: 500
+  half_model_steps: 2500
+  loglik_eps: 0.01
+  # schedule (sections 4.4, 5)
+  update_every: 20             # U [default]
+  e_loc: 4                     # one local episode every E_loc episodes [default]
+  rho_img: [0.2, 0.8]          # rho_0 -> rho_1 [default]
+  rho_cur: 0.5
+  img_episodes: 8              # imagined episodes generated every U steps [default]
+  img_horizon: 50              # H_img [default]
+  img_buffer: 256              # FIFO capacity, episodes [default]
+  eps_local: [0.5, 0.05]       # epsilon of local / imagined episodes within a session
+  eps_first_session_start: 1.0
+  # local networks (section 4)
+  hidden: 64
+  head_hidden: 32
+  hyper_hidden: 64
+  target_update: 200
+  local_lr: 0.001
+  align_loss: mse              # mse | gaussian_kl (teacher Gaussian || local Gaussian)
+  align_target_var: 1.0e-4     # teacher variance; KL loss is scaled by 2 * this value
+  local_replay_steps: 100000
+  # ablation switches (not used in the first run)
+  q_condition: hyper           # hyper | concat
+  leaf: vg                     # vg | rollout
+  shaping: true
+  q_target_clip: false         # diagnostic: clamp the bootstrap value of Q_L to the known range [0, 1]
+  q_target: td                 # td (doc 2: bootstrapped, shaped) | mc (discounted return, V_G's target formula) | vg (r + gamma V_G(x')) | vg_all (vg for all actions, expectation under the models)
+  q_all_samples: 4             # vg_all / q_diag: model samples K per (state, action)
+  q_plan_data: false           # vg, vg_all only: planning episodes also train Q_L (never the encoder)
+  q_plan_batch: 32             # planning episodes added to each Q_L batch
+  q_diag: false                # log q_agree / q_gap / q_regret on real local episodes
+  double_q: false              # td only: next action chosen by the online network
+  imagination: true
+  library: teammate            # teammate (doc 2) | team (ablation: whole teams as entries, no same-type test)
+
+plastic_policy:
+  hidden: 64
+  lr: 0.001
+  batch_size: 32
+  memory_size: 15000           # transitions
+  gamma: 0.95
+  start_exploration_rate: 0.5  # [TEAMSTER], annealed per session
+  end_exploration_rate: 0.005
+  final_exploration_timestep: 5000
+  target_update: 200
+  reward_scale: 0.01
+
+odits:
+  hidden: 64
+  enc_hidden: 128
+  latent_dim: 1                # |z| = |c|, paper's Predator-Prey setting
+  lambda_mi: 0.001
+  lr: 0.0005                   # RMSprop, alpha 0.99 (paper)
+  batch_size: 32               # episodes per update
+  gamma: 0.95
+  eps: [1.0, 0.05]
+  eps_anneal_steps: 5000       # paper: 50k steps; scaled to this protocol
+  target_update: 200
+  reward_scale: 0.01
+
+recbayes:
+  hidden: 64
+  mlp_hidden: 128
+  lr: 0.0003
+  gamma: 0.95
+  gae_lambda: 0.95
+  clip: 0.2
+  ent_coef: 0.01
+  vf_coef: 0.5
+  rollout_steps: 250
+  ppo_epochs: 4
+  clf_steps: 300               # classifier retrained from scratch at every checkpoint
+  clf_batch: 64
+  clf_lr: 0.001
+  reward_scale: 0.01

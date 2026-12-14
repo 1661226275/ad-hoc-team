@@ -1,0 +1,14 @@
+# Pursuit 8x8, experiment 1: main configuration from 2026-11-26 (design doc 3, section 2).
+# Everything as pursuit10_exp1.yaml (T = 10,000, checkpoint every 5 %, N_eval = 64, Ours-G only at
+# session ends, TEAMSTER masked, ours settings of the 10x10 pilot) except the world:
+#   world 8x8 torus, local view 5x5 (view_radius 2, inherited) -> the view covers 25/64 = 39 % of the
+#   cells (5x5 world + 3x3 view: 36 %; 10x10 world + 5x5 view: 25 %).
+# Size-dependent quantities (no code change needed): V_G feature scale 1/(w//2) = 0.25; TEAMSTER rollout
+# depth = world_size[0] = 8; PD lookout min(w,h)//2 = 4; initial positions drawn from [0, w-2].
+# The ours block still describes the design of 2026-11-25 (slot encoder + keys); it is used for the
+# premise checks P1 on 8x8 (ours.q_cond = bG | none). The redesign of 2026-11-26 is not in the code yet.
+base: pursuit10_exp1.yaml
+experiment: exp1
+
+spec:
+  world_size: [8, 8]

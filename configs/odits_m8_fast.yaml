@@ -1,0 +1,5 @@
+# Fast MARL-pool ODITS-style run on Pursuit 8x8 for rapid evaluation and ablations
+base: odits_m8.yaml
+total_steps: 200000
+eval_every: 10000
+n_eval: 32

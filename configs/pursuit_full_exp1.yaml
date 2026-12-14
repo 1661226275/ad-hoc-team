@@ -1,0 +1,33 @@
+# Full Pursuit run (agreed 2026-11-13; overrides design doc 3 where they differ):
+# T = 10,000 per session, checkpoint every 5 %, N_eval = 64 for every method, seeds 0-3.
+# Methods: Ours (L every checkpoint, G only at session ends), TEAMSTER masked (trained as the
+# official code, executed on the local observation), PLASTIC-Policy (local), ODITS, RecBayes.
+base: pursuit_exp1.yaml
+experiment: exp1
+steps_per_session: 10000
+checkpoint_step_pct: 5
+n_eval: 64
+eval_workers: 4
+eval_episode_chunk: 8            # episode-independent actors (TEAMSTER masked) run 8 episodes per task
+session_end_conditions: [G]      # Ours-G: privileged planner, 100% checkpoints only
+reference_episodes: 200
+
+teamster:
+  eval_conditions: [L]           # masked execution, last-observation filling
+  final_exploration_timestep: 10000   # was 5000 = T; scaled with T
+
+plastic_policy:
+  final_exploration_timestep: 10000   # per-session anneal, was 5000 = T
+
+odits:
+  eps_anneal_steps: 10000        # was 5000 = T
+
+ours:                            # main configuration = configs/pursuit_align.yaml with MSE alignment
+  q_target: vg_all
+  q_all_samples: 4
+  imagination: true
+  q_plan_data: false
+  q_diag: true
+  align_loss: mse
+  align_target_var: 1.0e-4
+  eval_conditions: [L, G]
