@@ -80,6 +80,15 @@ dual_latent:
 
   # Gated & Regret-Driven Imagined Expansion
   use_imagined: true
+  imagine_gate_mode: acc_plateau    # acc_plateau | nll_plateau
+  dg_nll_eval_every: 25000
+  dg_nll_ema_alpha: 0.3
+  dg_nll_window: 100000
+  dg_nll_rel_drop_thresh: 0.01
+  dg_nll_consec_required: 2
+  imagine_fallback_steps: 1000000
+  dg_val_holdout_mod: 10
+  dg_val_max_episodes: 512
   freeze_dg_on_imagine: true
   dg_freeze_mode: full              # full | kl_retention
   lambda_dg_kl: 1.0
@@ -130,6 +139,7 @@ dual_latent:
   lambda_y: 0.1
   lambda_dl: 0.5
   inf_model_frac_max: 0.45
+  inf_shortcut_fix: false
   dual_beta: 0.0
   infer_mode: response_expectation  # response_expectation | behavior_mean | direct_regression
   kappa: 0.05
@@ -166,7 +176,7 @@ dual_latent:
   img_horizon: 40
   img_eps: 0.25
   img_step_decay: 1.0
-  img_batch_frac_max: 0.25
+  img_batch_frac_max: null
   img_ramp_steps: 200000
   u_trunc_default: 0.35
   u_trunc_mult: 3.0

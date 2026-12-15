@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-METHODS = ("dual_latent", "ours", "ours_z", "teamster", "plastic_policy", "odits", "recbayes", "reference",
+METHODS = ("dual_latent", "ours", "ours_z", "teamster", "plastic_policy", "odits", "poam", "recbayes", "reference",
            "learns_team", "learns_env", "plastic_model")
 # auxiliary baselines of TEAMSTER (restructure 2026-11-30): the TEAMSTER agent with true environment / team models
 TEAMSTER_VARIANTS = {"learns_team": ("true", "learned"), "learns_env": ("learned", "true"),
@@ -103,6 +103,9 @@ def make_agent(method, cfg, spec, seed, device):
     if method == "odits":
         from algos.odits.agent import OditsAgent
         return OditsAgent(cfg["odits"], spec, seed, device)
+    if method == "poam":
+        from algos.poam.agent import PoamAgent
+        return PoamAgent(cfg["poam"], spec, seed, device)
     if method == "recbayes":
         from algos.recbayes.agent import RecBayesAgent
         return RecBayesAgent(cfg["recbayes"], spec, seed, device)
@@ -133,12 +136,22 @@ def main():
 
     if args.method == "reference":
         from core.evaluator import Evaluator
-        from core.protocol import train_teams, eval_teams, team_types, type_rotation
+        from core.protocol import (train_teams, eval_teams, team_types, type_rotation,
+                                   resolve_split, parse_team_label)
         from core.reference import run_reference
-        tr = train_teams(cfg["experiment"], cfg["env"])
-        ev_list = [t for t, _ in eval_teams(cfg["experiment"], cfg["env"], cfg.get("eval_set", "all"))]
+        resolved = resolve_split(cfg)
+        if resolved is not None:
+            tr, ev_pairs, tmap, split_entry = resolved
+            ev_list = [t for t, _ in ev_pairs]
+            tt_map = split_entry.get("_team_types_map", {})
+            types_fn = lambda t: tuple(tt_map[t]) if t in tt_map else parse_team_label(t, tmap)
+            rotation = 0
+        else:
+            tr = train_teams(cfg["experiment"], cfg["env"])
+            ev_list = [t for t, _ in eval_teams(cfg["experiment"], cfg["env"], cfg.get("eval_set", "all"))]
+            types_fn = lambda t: team_types(cfg["experiment"], cfg["env"], args.seed, t)
+            rotation = type_rotation(cfg["experiment"], cfg["env"], args.seed)
         teams = list(dict.fromkeys(tr + ev_list))
-        rotation = type_rotation(cfg["experiment"], cfg["env"], args.seed)
         out = os.path.join(args.results, cfg["experiment"], cfg["env"], "_reference", f"seed{args.seed}",
                            "reference.csv")
         ev = Evaluator(int(cfg.get("eval_workers", 0)))
@@ -146,8 +159,8 @@ def main():
             summary = run_reference(teams, cfg["env"], spec, args.seed, int(cfg["reference_episodes"]), ev, out,
                                     rotation=rotation, known_episodes=int(cfg.get("reference_known_episodes",
                                                                                   cfg["n_eval"])),
-                                    **({"types_of": lambda t: team_types(cfg["experiment"], cfg["env"], args.seed, t),
-                                        "original": "homogeneous"} if cfg["experiment"] in ("zsM", "odits_m") else {}))
+                                    **({"types_of": types_fn, "original": "homogeneous"}
+                                       if (resolved is not None or cfg["experiment"] in ("zsM", "odits_m")) else {}))
         finally:
             ev.close()
         for (team, policy), (ret, steps) in sorted(summary.items()):

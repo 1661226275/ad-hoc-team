@@ -132,13 +132,17 @@ def posterior_expectation(s_net, h_id, Z_anc, Y_anc, p_w,
 def compute_inf_loss(s_net, behavior, batch, Z_anc, Y_bar, p_w, neg_pool,
                      m_neg=32, lam_ce=1.0, lam_nce=0.2, lam_y=0.1, lam_dl=0.5, dual_beta=0.0,
                      infer_mode="response_expectation", L_bias=None, generator=None,
-                     train_prior_t=None, neg_weights=None):
+                     train_prior_t=None, neg_weights=None,
+                     K_r=None, shortcut_fix=False, train_prior_model_t=None,
+                     neg_pool_real=None, neg_pool_model=None, neg_weights_model=None):
     """Compute Zone-3 inference loss:
     lam_ce * L_ce (anchor classification) + lam_nce * L_id (InfoNCE) + lam_y * L_Y + lam_dl * L_DL.
 
     Strictly obeys Rules 3, 4, 6, 7:
       - Z_anc, Y_bar, positive/negative z_codes, and L_bias are all detached.
       - Only D_L on real episodes receives beta-scaled gradient wrt Z_real (Rule 7).
+    When `shortcut_fix=True` and K > K_r, real-env samples only compare against real anchors 0..K_r-1,
+    while model-source samples compare against all K anchors using the model-only prior.
     """
     dev = Z_anc.device
     obs = batch["obs"]              # [B, T, O]
@@ -162,13 +166,24 @@ def compute_inf_loss(s_net, behavior, batch, Z_anc, Y_bar, p_w, neg_pool,
     L_sg = None if L_bias is None else L_bias.detach()
 
     # L_DL (with Rule 7 beta-coupled gradient on real episodes only)
-    is_real = team_ids >= 0
-    z_dl = z_pos.clone()
-    if is_real.any():
-        z_dl[is_real] = behavior.coupled_code(team_ids[is_real], beta=dual_beta)
-    loss_dl = behavior.loss_dl(h_id, z_dl, mates, mask, weights=step_w)
+    if float(lam_dl) > 0.0:
+        is_real_tid = team_ids >= 0
+        z_dl = z_pos.clone()
+        if is_real_tid.any():
+            z_dl[is_real_tid] = behavior.coupled_code(team_ids[is_real_tid], beta=dual_beta)
+        loss_dl = behavior.loss_dl(h_id, z_dl, mates, mask, weights=step_w)
+    else:
+        loss_dl = torch.zeros((), device=dev)
 
     has_anc = anchor_idx >= 0
+    if has_anc.any():
+        valid_anc = anchor_idx[has_anc]
+        k_total = int(Z_anc_sg.shape[0])
+        anc_min = int(valid_anc.min().item())
+        anc_max = int(valid_anc.max().item())
+        assert 0 <= anc_min and anc_max < k_total, (
+            f"anchor_idx out of bounds: min={anc_min}, max={anc_max}, K_r+K_g={k_total}"
+        )
     if infer_mode == "direct_regression":
         if has_anc.any():
             pred_y = s_net.direct_head(h_id[has_anc])
@@ -184,78 +199,182 @@ def compute_inf_loss(s_net, behavior, batch, Z_anc, Y_bar, p_w, neg_pool,
 
     u = s_net.embed_u(h_id)             # [B, T, D_s]
     v_anc = s_net.embed_v(Z_anc_sg)     # [K, D_s]
-    if train_prior_t is not None:
-        pt = torch.as_tensor(train_prior_t, dtype=torch.float32, device=dev)
-        if pt.dim() == 1:
-            pt = pt[None, :].expand(T, -1)
-        else:
-            pt = pt[:T]
-        pt_norm = pt / pt.sum(dim=-1, keepdim=True).clamp_min(1e-12)
-        log_prior_anc = torch.where(
-            pt > 0.0,
-            torch.log(pt_norm.clamp_min(1e-12)),
-            torch.full_like(pt_norm, -1e9),
-        ).unsqueeze(0).detach()  # [1, T, K]
-    else:
-        log_prior_anc = torch.log(p_w.clamp_min(1e-12)).detach()
 
-    # Supervised anchor cross-entropy (exact posterior calibration + learns tau & channel lambda)
-    if has_anc.any():
-        B_a = int(has_anc.sum().item())
-        L_anc = None if L_sg is None else L_sg[has_anc]
-        logits_anc = log_prior_anc + s_net.score_candidates(u[has_anc], v_anc, bias=L_anc)  # [B_a, T, K]
-        if train_prior_t is not None:
-            pos_prior = log_prior_anc.expand(B_a, T, -1).gather(
-                -1, anchor_idx[has_anc][:, None, None].expand(B_a, T, 1),
+    def _prior_tensor_and_ok(pt_in, anc_sub, b_sub):
+        if pt_in is not None:
+            pt = torch.as_tensor(pt_in, dtype=torch.float32, device=dev)
+            if pt.dim() == 1:
+                pt = pt[None, :].expand(T, -1)
+            else:
+                pt = pt[:T]
+            pt_norm = pt / pt.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+            log_pr = torch.where(
+                pt > 0.0,
+                torch.log(pt_norm.clamp_min(1e-12)),
+                torch.full_like(pt_norm, -1e9),
+            ).unsqueeze(0).detach()  # [1, T, K]
+            pos_prior = log_pr.expand(b_sub, T, -1).gather(
+                -1, anc_sub[:, None, None].expand(b_sub, T, 1),
             ).squeeze(-1)
             pos_ok = (pos_prior > -1e8).float()
         else:
-            pos_ok = torch.ones((B_a, T), dtype=torch.float32, device=dev)
-        w_anc = weights[has_anc] * pos_ok
-    else:
-        logits_anc = None
-        w_anc = None
+            log_pr = torch.log(p_w.clamp_min(1e-12)).detach()
+            pos_ok = torch.ones((b_sub, T), dtype=torch.float32, device=dev)
+        return log_pr, pos_ok
 
-    if float(lam_ce) > 0.0 and has_anc.any():
-        tgt_idx = anchor_idx[has_anc][:, None].expand(B_a, T).reshape(-1)
-        ce_anc = F.cross_entropy(logits_anc.reshape(-1, Z_anc_sg.shape[0]), tgt_idx, reduction="none").reshape(B_a, T)
-        ce_anc = torch.where(pos_ok > 0.0, ce_anc, torch.zeros_like(ce_anc))
-        loss_ce = (ce_anc * w_anc).sum() / w_anc.sum().clamp_min(1.0)
+    use_split_fix = bool(shortcut_fix) and (K_r is not None) and (Z_anc_sg.shape[0] > int(K_r))
+    if use_split_fix:
+        k_real = int(K_r)
+        is_real_src = batch.get("is_real", team_ids >= 0).bool()
+        mask_re = has_anc & is_real_src
+        mask_mod = has_anc & (~is_real_src)
+        b_re = int(mask_re.sum().item())
+        b_mod = int(mask_mod.sum().item())
+
+        denom_anc = torch.zeros((), device=dev)
+        sum_ce = torch.zeros((), device=dev)
+        sum_y = torch.zeros((), device=dev)
+
+        if b_re > 0:
+            log_pr_re = torch.full((k_real,), -math.log(float(k_real)), dtype=torch.float32, device=dev)
+            L_re = None if L_sg is None else L_sg[mask_re, :, :k_real]
+            logits_re = log_pr_re + s_net.score_candidates(u[mask_re], v_anc[:k_real], bias=L_re)
+            w_re = weights[mask_re]
+            denom_anc = denom_anc + w_re.sum()
+            anc_re = anchor_idx[mask_re]
+            if float(lam_ce) > 0.0:
+                ce_re = F.cross_entropy(
+                    logits_re.reshape(-1, k_real),
+                    anc_re[:, None].expand(b_re, T).reshape(-1),
+                    reduction="none",
+                ).reshape(b_re, T)
+                sum_ce = sum_ce + (ce_re * w_re).sum()
+            if float(lam_y) > 0.0:
+                w_y_re = torch.softmax(logits_re, dim=-1)
+                y_hat_re = torch.matmul(w_y_re, Y_bar_sg[:k_real])
+                tgt_y_re = Y_bar_sg[anc_re][:, None, :].expand_as(y_hat_re)
+                mse_re = ((y_hat_re - tgt_y_re) ** 2).sum(dim=-1)
+                sum_y = sum_y + (mse_re * w_re).sum()
+
+        if b_mod > 0:
+            anc_mod = anchor_idx[mask_mod]
+            pt_mod_src = train_prior_model_t if train_prior_model_t is not None else train_prior_t
+            log_pr_mod, pos_ok_mod = _prior_tensor_and_ok(pt_mod_src, anc_mod, b_mod)
+            L_mod = None if L_sg is None else L_sg[mask_mod]
+            logits_mod = log_pr_mod + s_net.score_candidates(u[mask_mod], v_anc, bias=L_mod)
+            w_mod = weights[mask_mod] * pos_ok_mod
+            denom_anc = denom_anc + w_mod.sum()
+            if float(lam_ce) > 0.0:
+                ce_mod = F.cross_entropy(
+                    logits_mod.reshape(-1, Z_anc_sg.shape[0]),
+                    anc_mod[:, None].expand(b_mod, T).reshape(-1),
+                    reduction="none",
+                ).reshape(b_mod, T)
+                ce_mod = torch.where(pos_ok_mod > 0.0, ce_mod, torch.zeros_like(ce_mod))
+                sum_ce = sum_ce + (ce_mod * w_mod).sum()
+            if float(lam_y) > 0.0:
+                w_y_mod = torch.softmax(logits_mod, dim=-1)
+                y_hat_mod = torch.matmul(w_y_mod, Y_bar_sg)
+                tgt_y_mod = Y_bar_sg[anc_mod][:, None, :].expand_as(y_hat_mod)
+                mse_mod = ((y_hat_mod - tgt_y_mod) ** 2).sum(dim=-1)
+                sum_y = sum_y + (mse_mod * w_mod).sum()
+
+        denom_safe = denom_anc.clamp_min(1.0)
+        loss_ce = (sum_ce / denom_safe) if (float(lam_ce) > 0.0 and has_anc.any()) else torch.zeros((), device=dev)
+        loss_y = (sum_y / denom_safe) if (float(lam_y) > 0.0 and has_anc.any()) else torch.zeros((), device=dev)
     else:
-        loss_ce = torch.zeros((), device=dev)
+        # Supervised anchor cross-entropy (exact posterior calibration + learns tau & channel lambda)
+        if has_anc.any():
+            B_a = int(has_anc.sum().item())
+            L_anc = None if L_sg is None else L_sg[has_anc]
+            log_prior_anc, pos_ok = _prior_tensor_and_ok(train_prior_t, anchor_idx[has_anc], B_a)
+            logits_anc = log_prior_anc + s_net.score_candidates(u[has_anc], v_anc, bias=L_anc)  # [B_a, T, K]
+            w_anc = weights[has_anc] * pos_ok
+        else:
+            logits_anc = None
+            w_anc = None
+
+        if float(lam_ce) > 0.0 and has_anc.any():
+            tgt_idx = anchor_idx[has_anc][:, None].expand(B_a, T).reshape(-1)
+            ce_anc = F.cross_entropy(logits_anc.reshape(-1, Z_anc_sg.shape[0]), tgt_idx, reduction="none").reshape(B_a, T)
+            ce_anc = torch.where(pos_ok > 0.0, ce_anc, torch.zeros_like(ce_anc))
+            loss_ce = (ce_anc * w_anc).sum() / w_anc.sum().clamp_min(1.0)
+        else:
+            loss_ce = torch.zeros((), device=dev)
+
+        # Response-weighted loss L_Y (anchor episodes only, kappa=0, using matching training prior q * omega_t)
+        if float(lam_y) > 0.0 and has_anc.any():
+            w_y = torch.softmax(logits_anc, dim=-1)
+            y_hat = torch.matmul(w_y, Y_bar_sg)
+            tgt_y = Y_bar_sg[anchor_idx[has_anc]][:, None, :].expand_as(y_hat)
+            mse_y = ((y_hat - tgt_y) ** 2).sum(dim=-1)
+            loss_y = (mse_y * w_anc).sum() / w_anc.sum().clamp_min(1.0)
+        else:
+            loss_y = torch.zeros((), device=dev)
 
     # Lightweight InfoNCE for continuous generalization across non-anchor / particle z_codes
-    if float(lam_nce) > 0.0 and neg_pool is not None and neg_pool.shape[0] > 0:
+    if float(lam_nce) > 0.0:
         v_pos = s_net.embed_v(z_pos)
-        v_pool = s_net.embed_v(neg_pool.detach())
         tau = s_net.tau()
         s_pos = (u * v_pos[:, None, :]).sum(dim=-1) / tau
-        dots_pool = torch.einsum("btd,pd->btp", u, v_pool) / tau  # [B, T, P]
-        if neg_weights is not None:
-            nw = torch.as_tensor(neg_weights, dtype=torch.float32, device=dev)[:T].clamp_min(0.0)
-            bad = nw.sum(dim=-1, keepdim=True) <= 1e-12
-            nw = torch.where(bad, torch.full_like(nw, 1.0 / max(1, nw.shape[-1])), nw)
-            neg_idx = torch.multinomial(
-                nw, B * int(m_neg), replacement=True, generator=generator,
-            ).reshape(T, B, int(m_neg)).permute(1, 0, 2)  # [B, T, m_neg]
+        if use_split_fix:
+            is_real_src = batch.get("is_real", team_ids >= 0).bool()
+            is_mod_src = ~is_real_src
+            sum_nce = torch.zeros((), device=dev)
+            if is_real_src.any():
+                b_re_n = int(is_real_src.sum().item())
+                pool_re = (neg_pool_real if neg_pool_real is not None else Z_anc_sg[:int(K_r)]).detach()
+                if pool_re.shape[0] > 0:
+                    v_pool_re = s_net.embed_v(pool_re)
+                    dots_re = torch.einsum("btd,pd->btp", u[is_real_src], v_pool_re) / tau
+                    neg_idx_re = torch.randint(pool_re.shape[0], (b_re_n, T, int(m_neg)), device=dev, generator=generator)
+                    s_neg_re = torch.gather(dots_re, dim=-1, index=neg_idx_re)
+                    logits_nce_re = torch.cat([s_pos[is_real_src].unsqueeze(-1), s_neg_re], dim=-1)
+                    ce_nce_re = -F.log_softmax(logits_nce_re, dim=-1)[..., 0]
+                    sum_nce = sum_nce + (ce_nce_re * weights[is_real_src]).sum()
+            if is_mod_src.any():
+                b_mod_n = int(is_mod_src.sum().item())
+                pool_mod_src = neg_pool_model if neg_pool_model is not None else neg_pool
+                if pool_mod_src is not None and pool_mod_src.shape[0] > 0:
+                    v_pool_mod = s_net.embed_v(pool_mod_src.detach())
+                    dots_mod = torch.einsum("btd,pd->btp", u[is_mod_src], v_pool_mod) / tau
+                    nw_src = neg_weights_model if neg_weights_model is not None else neg_weights
+                    if nw_src is not None:
+                        nw = torch.as_tensor(nw_src, dtype=torch.float32, device=dev)[:T].clamp_min(0.0)
+                        bad = nw.sum(dim=-1, keepdim=True) <= 1e-12
+                        nw = torch.where(bad, torch.full_like(nw, 1.0 / max(1, nw.shape[-1])), nw)
+                        neg_idx_mod = torch.multinomial(
+                            nw, b_mod_n * int(m_neg), replacement=True, generator=generator,
+                        ).reshape(T, b_mod_n, int(m_neg)).permute(1, 0, 2)
+                    else:
+                        neg_idx_mod = torch.randint(
+                            pool_mod_src.shape[0], (b_mod_n, T, int(m_neg)), device=dev, generator=generator,
+                        )
+                    s_neg_mod = torch.gather(dots_mod, dim=-1, index=neg_idx_mod)
+                    logits_nce_mod = torch.cat([s_pos[is_mod_src].unsqueeze(-1), s_neg_mod], dim=-1)
+                    ce_nce_mod = -F.log_softmax(logits_nce_mod, dim=-1)[..., 0]
+                    sum_nce = sum_nce + (ce_nce_mod * weights[is_mod_src]).sum()
+            loss_id = sum_nce / w_sum
+        elif neg_pool is not None and neg_pool.shape[0] > 0:
+            v_pool = s_net.embed_v(neg_pool.detach())
+            dots_pool = torch.einsum("btd,pd->btp", u, v_pool) / tau  # [B, T, P]
+            if neg_weights is not None:
+                nw = torch.as_tensor(neg_weights, dtype=torch.float32, device=dev)[:T].clamp_min(0.0)
+                bad = nw.sum(dim=-1, keepdim=True) <= 1e-12
+                nw = torch.where(bad, torch.full_like(nw, 1.0 / max(1, nw.shape[-1])), nw)
+                neg_idx = torch.multinomial(
+                    nw, B * int(m_neg), replacement=True, generator=generator,
+                ).reshape(T, B, int(m_neg)).permute(1, 0, 2)  # [B, T, m_neg]
+            else:
+                neg_idx = torch.randint(neg_pool.shape[0], (B, T, int(m_neg)), device=dev, generator=generator)
+            s_neg = torch.gather(dots_pool, dim=-1, index=neg_idx)
+            logits_nce = torch.cat([s_pos.unsqueeze(-1), s_neg], dim=-1)
+            ce_nce = -F.log_softmax(logits_nce, dim=-1)[..., 0]
+            loss_id = (ce_nce * weights).sum() / w_sum
         else:
-            neg_idx = torch.randint(neg_pool.shape[0], (B, T, int(m_neg)), device=dev, generator=generator)
-        s_neg = torch.gather(dots_pool, dim=-1, index=neg_idx)
-        logits_nce = torch.cat([s_pos.unsqueeze(-1), s_neg], dim=-1)
-        ce_nce = -F.log_softmax(logits_nce, dim=-1)[..., 0]
-        loss_id = (ce_nce * weights).sum() / w_sum
+            loss_id = torch.zeros((), device=dev)
     else:
         loss_id = torch.zeros((), device=dev)
-
-    # Response-weighted loss L_Y (anchor episodes only, kappa=0, using matching training prior q * omega_t)
-    if float(lam_y) > 0.0 and has_anc.any():
-        w_y = torch.softmax(logits_anc, dim=-1)
-        y_hat = torch.matmul(w_y, Y_bar_sg)
-        tgt_y = Y_bar_sg[anchor_idx[has_anc]][:, None, :].expand_as(y_hat)
-        mse_y = ((y_hat - tgt_y) ** 2).sum(dim=-1)
-        loss_y = (mse_y * w_anc).sum() / w_anc.sum().clamp_min(1.0)
-    else:
-        loss_y = torch.zeros((), device=dev)
 
     total = float(lam_ce) * loss_ce + float(lam_nce) * loss_id + float(lam_y) * loss_y + float(lam_dl) * loss_dl
     return total, {

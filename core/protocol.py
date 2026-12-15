@@ -286,3 +286,49 @@ def eval_teams(experiment, env, eval_set="all"):
     else:
         teams = list(tr)
     return [(t, sum(1 for c in t if c not in seen_letters)) for t in teams]
+
+
+def load_split(split_file, split_id):
+    """Load a split entry from a JSON manifest file (path relative to experiment1/ or absolute)."""
+    import json
+    import os
+    path = str(split_file)
+    if not os.path.isabs(path):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(root, path)
+    with open(path) as f:
+        data = json.load(f)
+    splits = data.get("splits", data)
+    if split_id not in splits:
+        raise KeyError(f"Unknown split_id={split_id!r} in {path}")
+    entry = dict(splits[split_id])
+    entry["_path"] = path
+    entry["_split_id"] = split_id
+    return entry
+
+
+def parse_team_label(team_str, type_map=None):
+    """Parse a team label ('P1+P2+P3' policy-ID format or legacy 'ABC' + type_map) into policy ID tuple."""
+    if "+" in team_str:
+        return tuple(team_str.split("+"))
+    if type_map is not None:
+        return tuple(type_map[c] for c in team_str)
+    raise ValueError(f"Cannot resolve team string {team_str!r} without '+' separator or type_map")
+
+
+def resolve_split(cfg):
+    """If cfg defines split_file & split_id, return (train_teams, eval_pairs, type_map_or_None, entry); else None."""
+    sf = cfg.get("split_file")
+    sid = cfg.get("split_id")
+    if not (sf and sid):
+        return None
+    entry = load_split(sf, sid)
+    tmap = dict(entry["type_map"]) if entry.get("type_map") else None
+    tr = list(entry.get("train_teams", []))
+    ev_raw = list(entry.get("eval_teams", []))
+    seen_policies = set(p for t in tr for p in parse_team_label(t, tmap))
+    ev = [(t, sum(1 for p in parse_team_label(t, tmap) if p not in seen_policies)) for t in ev_raw]
+    entry["_team_types_map"] = {
+        t: parse_team_label(t, tmap) for t in list(dict.fromkeys(tr + ev_raw))
+    }
+    return tr, ev, tmap, entry

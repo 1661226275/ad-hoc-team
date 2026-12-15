@@ -3,7 +3,7 @@
 
 ## Behavior-Response Dual Latent Space (`dual_latent`)
 
-Experimental codebase for **Behavior–Response Dual Latent Space (`dual_latent`)** under partial observability in Ad Hoc Teamwork, along with the continuous training/evaluation protocol (`core/runner.py`) and comparison baselines (`odits`, `teamster`, `plastic_policy`, `recbayes`).
+Experimental codebase for **Behavior–Response Dual Latent Space (`dual_latent`)** under partial observability in Ad Hoc Teamwork, along with the continuous training/evaluation protocol (`core/runner.py`) and comparison baselines (`odits`, `poam`, `teamster`, `plastic_policy`, `recbayes`).
 
 ### Repository Layout
 
@@ -16,18 +16,18 @@ Experimental codebase for **Behavior–Response Dual Latent Space (`dual_latent`
   - `agent.py`: `DualLatentAgent` training and evaluation orchestration
 - `algos/ours/`: Shared utilities reused by `dual_latent` (`local_channel.py`, `local_channel_rec.py`, `nets.py`, `nets_z.py`, `planner.py`, `planner_rec.py`, `recurrent_models.py`)
 - `algos/common/`: Shared domain abstraction, fast simulators, and model helpers
-- `algos/odits/`, `algos/teamster/`, `algos/plastic_policy_local/`, `algos/recbayes/`, `algos/interleave.py`: Comparison baselines
+- `algos/odits/`, `algos/poam/`, `algos/teamster/`, `algos/plastic_policy_local/`, `algos/recbayes/`, `algos/interleave.py`: Comparison baselines
 - `core/`: Continuous training loop (`runner.py`), protocol (`protocol.py`), parallel evaluation (`evaluator.py`), reference line (`reference.py`), and result writer (`results.py`)
 - `env/`: Environment registry and domains (`pursuit/`, `lbf/`, `cmu/`)
-- `configs/`: `dual_latent.yaml`, `odits_h8.yaml` (hand-coded teammates), `odits_m8.yaml` / `odits_m8_fast.yaml` (MARL teammate pool), and base Pursuit configs
-- `scripts/`: `run.py` (single run), `diag_dual_latent.py` (offline checkpoint diagnostics), `make_dl_jobs.py` & `queue_full.py` (batch job scheduling)
-- `tests/`: Unit and end-to-end tests (`tests/test_dual_latent.py`)
+- `configs/`: `dual_latent.yaml`, `v6_pilot.yaml`, `v6_final.yaml`, `experiment_splits.json`, `odits_h8.yaml` (hand-coded teammates), `odits_m8.yaml` / `odits_m8_fast.yaml` (MARL teammate pool), and base Pursuit configs
+- `scripts/`: `run.py` (single run), `diag_dual_latent.py` (offline & real-model trajectory diagnostics), `check_h7_h9.py`, `make_dl_jobs.py`, `make_pilot_jobs.py`, `make_phase_b_jobs.py`, & `queue_full.py` (batch job scheduling)
+- `tests/`: Unit and end-to-end tests (`tests/test_dual_latent.py`, `tests/test_poam.py`, `tests/test_v6_pilot.py`)
 
 ### Quick Start
 
 1. Run tests:
 ```bash
-python -m pytest tests/test_dual_latent.py -q
+python -m pytest tests/ -q
 ```
 
 2. Run on Pursuit (hand-coded teammates, `odits_h8`):

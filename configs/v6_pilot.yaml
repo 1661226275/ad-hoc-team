@@ -1,0 +1,39 @@
+# Pilot v6 configuration (verified v5s shaping + kl_retention + Zone-3 shortcut fix)
+base: [pursuit8_exp1.yaml, dual_latent.yaml]
+experiment: pilot_v6
+split_file: configs/experiment_splits.json
+split_id: pilot_rl4
+
+total_steps: 3000000
+eval_every: 100000
+eval_set: all
+n_eval: 64
+eval_workers: 8
+
+dual_latent:
+  use_vg_mcts: false
+  ql_tail_source: ql
+  reward_mode: env
+  ql_shaping_weight: 1.0
+  use_s_net_slow: true
+
+  svd_periodic_refit: true
+  svd_recenter_a_bar: true
+  svd_use_target: true
+  svd_refit_cooldown: 50000
+  svd_refit_energy_loss: 0.4
+
+  dg_freeze_mode: kl_retention
+  dg_freeze_on_plateau: true
+  dg_plateau_window: 200000
+  dg_plateau_delta: 0.005
+  dg_plateau_max_steps: 800000
+
+  imagine_min_steps: 400000
+  imagine_dg_acc_thresh: 0.86
+  imagine_pred_acc_thresh: 0.87
+  w_img_max: 0.25
+  img_batch_frac_max: 0.25
+
+  inf_shortcut_fix: true
+  save_model: true

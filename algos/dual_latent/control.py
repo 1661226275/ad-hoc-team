@@ -362,6 +362,8 @@ class DualLatentEvalActor(EvalActor):
         self.shared_local_gru = bool(shared_local_gru)
         self.order_to_idx = dict(order_to_idx) if order_to_idx else {}
         self._oracle_idx = None
+        self.refine_count = 0
+        self.ood_checks = 0
         self.cond_dim = self.Y_anc.shape[-1]
         with torch.no_grad():
             self.v_anc = self.s_net.embed_v(self.Z_anc)
@@ -383,6 +385,8 @@ class DualLatentEvalActor(EvalActor):
         self.prev_obs_t = None
         self.ood_ema = 0.0
         self.steps_since_refine = 10
+        self.refine_count = 0
+        self.ood_checks = 0
         if self.channel is not None and len(self.Z_anc):
             self.L = torch.zeros(1, len(self.Z_anc), dtype=torch.float32)
             self.S = self.channel.zero(1, len(self.Z_anc), torch.device("cpu"))
@@ -463,9 +467,11 @@ class DualLatentEvalActor(EvalActor):
         if self.P is not None and self.kappa > 0.0:
             nll = self._ood_nll(h_id_vec, obs, w[0])
             if nll is not None:
+                self.ood_checks += 1
                 self.ood_ema = 0.7 * self.ood_ema + 0.3 * nll
                 if self.ood_ema > self.ood_thresh and self.steps_since_refine >= 3:
                     self._refine(h_id_vec, w[0])
+                    self.refine_count += 1
                     self.steps_since_refine = 0
                     with torch.no_grad():
                         y_hat, _, w = posterior_expectation(
@@ -494,6 +500,12 @@ class DualLatentEvalActor(EvalActor):
         self.prev_a = F.one_hot(torch.tensor([[a]]), self.A).float()
         self.prev_obs_np = np.asarray(obs, dtype=np.float32)
         return a
+
+    def episode_stats(self):
+        return {
+            "particle_refines": int(self.refine_count),
+            "ood_checks": int(self.ood_checks),
+        }
 
 
 class _GlobalDecoderBelief:

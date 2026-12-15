@@ -1,0 +1,674 @@
+{
+  "version": 2,
+  "description": "Policy-ID unified split manifest (no letter indirection) for pilot, main experiments, ablations, and sensitivity runs.",
+  "marl_pool_source": "results_zs/marl_pool/screen.json",
+  "rl_fixed_unseen": [
+    "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+    "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+    "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+    "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+    "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+    "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+    "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+    "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+    "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+    "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+    "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+    "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+    "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+    "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+  ],
+  "splits": {
+    "pilot_rl4": {
+      "group": "pilot",
+      "env": "pursuit",
+      "note": "Dev RL 4-team split (iql_s0/c2, iql_s3/c3, qmix_s1/c3, vdn_s3/c3); disjoint from formal rl4_s0..s3",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "pilot_hc_a": {
+      "group": "pilot",
+      "env": "pursuit",
+      "train_teams": [
+        "EG+EG+EG",
+        "H9+H9+H9"
+      ],
+      "eval_teams": [
+        "EG+EG+EG",
+        "H9+H9+H9",
+        "H7+H7+H7",
+        "LZ+LZ+LZ",
+        "H7+H7+LZ",
+        "H7+LZ+LZ"
+      ],
+      "note": "Dev hand-coded split A (GPL waiting heuristics): train {EG, H9}, test {H7, LZ}"
+    },
+    "pilot_hc_b": {
+      "group": "pilot",
+      "env": "pursuit",
+      "train_teams": [
+        "H7+H7+H7",
+        "LZ+LZ+LZ"
+      ],
+      "eval_teams": [
+        "H7+H7+H7",
+        "LZ+LZ+LZ",
+        "EG+EG+EG",
+        "H9+H9+H9",
+        "EG+EG+H9",
+        "EG+H9+H9"
+      ],
+      "note": "Dev hand-coded split B (GPL waiting heuristics): train {H7, LZ}, test {EG, H9}"
+    },
+    "hc1_TA": {
+      "group": "hc1",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "GR+GR+PD",
+        "GR+GR+GP",
+        "GR+PD+PD",
+        "GR+PD+GP",
+        "GR+GP+GP",
+        "PD+PD+PD",
+        "PD+PD+GP",
+        "PD+GP+GP",
+        "GP+GP+GP"
+      ]
+    },
+    "hc1_GR": {
+      "group": "hc1",
+      "env": "pursuit",
+      "train_teams": [
+        "GR+GR+GR"
+      ],
+      "eval_teams": [
+        "GR+GR+GR",
+        "TA+TA+TA",
+        "TA+TA+PD",
+        "TA+TA+GP",
+        "TA+PD+PD",
+        "TA+PD+GP",
+        "TA+GP+GP",
+        "PD+PD+PD",
+        "PD+PD+GP",
+        "PD+GP+GP",
+        "GP+GP+GP"
+      ]
+    },
+    "hc1_PD": {
+      "group": "hc1",
+      "env": "pursuit",
+      "train_teams": [
+        "PD+PD+PD"
+      ],
+      "eval_teams": [
+        "PD+PD+PD",
+        "TA+TA+TA",
+        "TA+TA+GR",
+        "TA+TA+GP",
+        "TA+GR+GR",
+        "TA+GR+GP",
+        "TA+GP+GP",
+        "GR+GR+GR",
+        "GR+GR+GP",
+        "GR+GP+GP",
+        "GP+GP+GP"
+      ]
+    },
+    "hc1_GP": {
+      "group": "hc1",
+      "env": "pursuit",
+      "train_teams": [
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "GP+GP+GP",
+        "TA+TA+TA",
+        "TA+TA+GR",
+        "TA+TA+PD",
+        "TA+GR+GR",
+        "TA+GR+PD",
+        "TA+PD+PD",
+        "GR+GR+GR",
+        "GR+GR+PD",
+        "GR+PD+PD",
+        "PD+PD+PD"
+      ]
+    },
+    "hc2_TA_GR": {
+      "group": "hc2",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "PD+PD+GP",
+        "PD+GP+GP",
+        "GP+GP+GP"
+      ]
+    },
+    "hc2_TA_PD": {
+      "group": "hc2",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "PD+PD+PD"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "PD+PD+PD",
+        "GR+GR+GR",
+        "GR+GR+GP",
+        "GR+GP+GP",
+        "GP+GP+GP"
+      ]
+    },
+    "hc2_TA_GP": {
+      "group": "hc2",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GP+GP+GP",
+        "GR+GR+GR",
+        "GR+GR+PD",
+        "GR+PD+PD",
+        "PD+PD+PD"
+      ]
+    },
+    "hc2_GR_PD": {
+      "group": "hc2",
+      "env": "pursuit",
+      "train_teams": [
+        "GR+GR+GR",
+        "PD+PD+PD"
+      ],
+      "eval_teams": [
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "TA+TA+TA",
+        "TA+TA+GP",
+        "TA+GP+GP",
+        "GP+GP+GP"
+      ]
+    },
+    "hc2_GR_GP": {
+      "group": "hc2",
+      "env": "pursuit",
+      "train_teams": [
+        "GR+GR+GR",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "GR+GR+GR",
+        "GP+GP+GP",
+        "TA+TA+TA",
+        "TA+TA+PD",
+        "TA+PD+PD",
+        "PD+PD+PD"
+      ]
+    },
+    "hc2_PD_GP": {
+      "group": "hc2",
+      "env": "pursuit",
+      "train_teams": [
+        "PD+PD+PD",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "PD+PD+PD",
+        "GP+GP+GP",
+        "TA+TA+TA",
+        "TA+TA+GR",
+        "TA+GR+GR",
+        "GR+GR+GR"
+      ]
+    },
+    "rl4_s0": {
+      "group": "rl4",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl4_s1": {
+      "group": "rl4",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl4_s2": {
+      "group": "rl4",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl4_s3": {
+      "group": "rl4",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl6_s0": {
+      "group": "rl6",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl6_s1": {
+      "group": "rl6",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl6_s2": {
+      "group": "rl6",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "rl6_s3": {
+      "group": "rl6",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "hc4_to_rl_s0": {
+      "group": "hc4_to_rl",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP",
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:iql_s0/c2+M:iql_s3/c3+M:iql_s0/c1",
+        "M:iql_s0/c2+M:iql_s3/c3+M:qmix_s3/c3",
+        "M:iql_s0/c2+M:iql_s0/c1+M:qmix_s3/c3",
+        "M:iql_s3/c3+M:iql_s0/c1+M:qmix_s3/c3"
+      ]
+    },
+    "hc4_to_rl_s1": {
+      "group": "hc4_to_rl",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:iql_s1/c1+M:qmix_s2/c2+M:iql_s2/c1",
+        "M:iql_s1/c1+M:qmix_s2/c2+M:mappo_s2/c1",
+        "M:iql_s1/c1+M:iql_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s2/c2+M:iql_s2/c1+M:mappo_s2/c1"
+      ]
+    },
+    "hc4_to_rl_s2": {
+      "group": "hc4_to_rl",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:qmix_s1/c3+M:vdn_s0/c3+M:iql_s2/c3",
+        "M:qmix_s1/c3+M:vdn_s0/c3+M:vdn_s0/c2",
+        "M:qmix_s1/c3+M:iql_s2/c3+M:vdn_s0/c2",
+        "M:vdn_s0/c3+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "hc4_to_rl_s3": {
+      "group": "hc4_to_rl",
+      "env": "pursuit",
+      "train_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP"
+      ],
+      "eval_teams": [
+        "TA+TA+TA",
+        "GR+GR+GR",
+        "PD+PD+PD",
+        "GP+GP+GP",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:vdn_s1/c3+M:vdn_s3/c3+M:mappo_s0/c2",
+        "M:iql_s0/c2+M:vdn_s1/c3+M:vdn_s3/c3",
+        "M:iql_s0/c2+M:vdn_s1/c3+M:mappo_s0/c2",
+        "M:iql_s0/c2+M:vdn_s3/c3+M:mappo_s0/c2"
+      ]
+    },
+    "eval_rl_full_pool": {
+      "group": "eval_only",
+      "eval_only": true,
+      "env": "pursuit",
+      "train_teams": [],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c1+M:mappo_s0/c2",
+        "M:iql_s2/c1+M:iql_s2/c3+M:mappo_s2/c1",
+        "M:iql_s2/c3+M:mappo_s0/c2+M:qmix_s3/c3",
+        "M:mappo_s0/c2+M:mappo_s2/c1+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:mappo_s2/c1+M:qmix_s3/c3",
+        "M:iql_s2/c1+M:qmix_s3/c3+M:vdn_s0/c2",
+        "M:iql_s0/c1+M:iql_s2/c3+M:vdn_s0/c2"
+      ]
+    },
+    "eval_hc_all20": {
+      "group": "eval_only",
+      "eval_only": true,
+      "env": "pursuit",
+      "train_teams": [],
+      "eval_teams": [
+        "TA+TA+TA",
+        "TA+TA+GR",
+        "TA+TA+PD",
+        "TA+TA+GP",
+        "TA+GR+GR",
+        "TA+GR+PD",
+        "TA+GR+GP",
+        "TA+PD+PD",
+        "TA+PD+GP",
+        "TA+GP+GP",
+        "GR+GR+GR",
+        "GR+GR+PD",
+        "GR+GR+GP",
+        "GR+PD+PD",
+        "GR+PD+GP",
+        "GR+GP+GP",
+        "PD+PD+PD",
+        "PD+PD+GP",
+        "PD+GP+GP",
+        "GP+GP+GP"
+      ]
+    }
+  }
+}

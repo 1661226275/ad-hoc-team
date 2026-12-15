@@ -11,7 +11,8 @@ import numpy as np
 from core.agent_api import Transition
 from core.evaluator import Evaluator
 from core.protocol import (train_teams, eval_teams, session_order, stable_seed,
-                           type_rotation, letter_table, team_types, zsm_split_path)
+                           type_rotation, letter_table, team_types, zsm_split_path,
+                           resolve_split, parse_team_label)
 from core.results import ResultWriter
 from env.registry import make_env
 
@@ -38,11 +39,31 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
     total_steps = int(cfg["total_steps"])
     eval_every = int(cfg["eval_every"])
     n_eval = int(cfg["n_eval"])
+    n_eval_final_raw = cfg.get("n_eval_final", None)
+    n_eval_final = int(n_eval_final_raw) if n_eval_final_raw is not None else None
+    n_eval_final_ckpts = int(cfg.get("n_eval_final_ckpts", 5))
+    ckpt_steps = list(range(eval_every, total_steps + 1, eval_every))
+    if total_steps > 0 and (not ckpt_steps or ckpt_steps[-1] != total_steps):
+        ckpt_steps.append(total_steps)
+    if n_eval_final is not None and n_eval_final_ckpts > 0 and ckpt_steps:
+        final_eval_min_step = ckpt_steps[-min(len(ckpt_steps), n_eval_final_ckpts)]
+    else:
+        final_eval_min_step = total_steps + 1
     eval_set = cfg.get("eval_set", "all")
 
-    tr_teams = train_teams(experiment, env_name)
-    ev_teams = eval_teams(experiment, env_name, eval_set)
-    rotation = type_rotation(experiment, env_name, seed)
+    resolved = resolve_split(cfg)
+    if resolved is not None:
+        tr_teams, ev_teams, tmap, split_entry = resolved
+        tt_map = split_entry.get("_team_types_map", {})
+        types_of = lambda t: tuple(tt_map[t]) if t in tt_map else parse_team_label(t, tmap)
+        rotation = 0
+    else:
+        tr_teams = train_teams(experiment, env_name)
+        ev_teams = eval_teams(experiment, env_name, eval_set)
+        tmap = letter_table(experiment, env_name, seed)
+        types_of = lambda t: team_types(experiment, env_name, seed, t)
+        rotation = type_rotation(experiment, env_name, seed)
+        split_entry = None
 
     writer = ResultWriter(results_root, experiment, env_name, agent.name, seed)
     writer.write_meta({
@@ -56,8 +77,15 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
         "eval_teams": [t for t, _ in ev_teams],
         "total_steps": total_steps,
         "eval_every": eval_every,
-        "type_map": letter_table(experiment, env_name, seed),
-        **({"marl_split": zsm_split_path()} if experiment in ("zsM", "zsMi", "odits_m") else {}),
+        "n_eval": n_eval,
+        "n_eval_final": n_eval_final,
+        "n_eval_final_ckpts": n_eval_final_ckpts,
+        "type_map": tmap,
+        "team_types": {t: list(types_of(t)) for t in list(dict.fromkeys(tr_teams + [t for t, _ in ev_teams]))},
+        **({"split_file": split_entry["_path"], "split_id": split_entry["_split_id"]}
+           if split_entry is not None else {}),
+        **({"marl_split": zsm_split_path()}
+           if (split_entry is None and experiment in ("zsM", "zsMi", "odits_m")) else {}),
         "config": cfg,
     })
 
@@ -65,7 +93,7 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
     split = int(cfg.get("eval_episode_chunk", 0))
     t_start = time.time()
 
-    tr_orders = [session_order(seed, k, team_types(experiment, env_name, seed, t))
+    tr_orders = [session_order(seed, k, types_of(t))
                  for k, t in enumerate(tr_teams)]
     envs = [make_env(spec, order, stable_seed(seed, "train-env", k))
             for k, order in enumerate(tr_orders)]
@@ -75,19 +103,20 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
     def checkpoint(global_step):
         t0 = time.time()
         agent.before_checkpoint(global_step)
+        cur_n_eval = n_eval_final if (n_eval_final is not None and global_step > 0 and global_step >= final_eval_min_step) else n_eval
         tasks = []
         for cond in agent.conditions:
             cands = agent.eval_candidates(cond, None) or {None: agent.make_eval_actor(cond, None)}
             for eval_team, unseen in ev_teams:
                 for label, actor in cands.items():
-                    chunk = split if (split > 0 and getattr(actor, "episode_independent", False)) else n_eval
-                    for e0 in range(0, n_eval, chunk):
+                    chunk = split if (split > 0 and getattr(actor, "episode_independent", False)) else cur_n_eval
+                    for e0 in range(0, cur_n_eval, chunk):
                         tasks.append({
                             "actor": actor,
                             "condition": cond,
-                            "team_types": team_types(experiment, env_name, seed, eval_team),
+                            "team_types": types_of(eval_team),
                             "team_str": eval_team,
-                            "episodes": list(range(e0, min(n_eval, e0 + chunk))),
+                            "episodes": list(range(e0, min(cur_n_eval, e0 + chunk))),
                             "seed": seed,
                             "spec": spec,
                             "tag": (cond, eval_team, unseen, label),
@@ -97,6 +126,9 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
         for res in results:
             groups.setdefault(res["tag"][:3], []).append(res)
         seen_vals, unseen_vals, all_vals = [], [], []
+        seen_caps, unseen_caps, unseen_cap_steps_list, all_caps = [], [], [], []
+        ref_seen, ref_unseen, ood_total, ep_total = 0, 0, 0, 0
+        has_refine_stats = False
         summary = {}
         eval_steps = 0
         for (cond, eval_team, unseen), group in groups.items():
@@ -110,6 +142,24 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
                 writer.add_eval(condition=cond, global_step=global_step, eval_team=eval_team,
                                 n_unseen=unseen, episode_idx=row["episode_idx"],
                                 **{"return": row["return"]}, steps=row["steps"])
+                cap = int(row.get("captured", 0))
+                all_caps.append(cap)
+                if unseen == 0:
+                    seen_caps.append(cap)
+                else:
+                    unseen_caps.append(cap)
+                    if cap:
+                        unseen_cap_steps_list.append(int(row["steps"]))
+                if "particle_refines" in row:
+                    has_refine_stats = True
+                    pr = int(row["particle_refines"])
+                    oc = int(row.get("ood_checks", 0))
+                    ood_total += oc
+                    ep_total += 1
+                    if unseen == 0:
+                        ref_seen += pr
+                    else:
+                        ref_unseen += pr
             mval = means[best]
             summary[f"{cond}:{eval_team}"] = round(mval, 2)
             all_vals.append(mval)
@@ -121,14 +171,28 @@ def run_experiment(agent, cfg, spec, seed, results_root="results", log=print):
         all_mean = float(np.mean(all_vals)) if all_vals else float("nan")
         diag = {
             "global_step": global_step,
+            "n_eval_used": cur_n_eval,
             "seen_mean_return": round(seen_mean, 3),
             "unseen_mean_return": round(unseen_mean, 3),
             "all_mean_return": round(all_mean, 3),
+            "seen_capture_rate": round(float(np.mean(seen_caps)), 4) if seen_caps else float("nan"),
+            "unseen_capture_rate": round(float(np.mean(unseen_caps)), 4) if unseen_caps else float("nan"),
+            "all_capture_rate": round(float(np.mean(all_caps)), 4) if all_caps else float("nan"),
+            "unseen_capture_steps": round(float(np.mean(unseen_cap_steps_list)), 2) if unseen_cap_steps_list else float("nan"),
             "eval_mean_return": summary,
             "eval_seconds": round(time.time() - t0, 1),
             "eval_steps": eval_steps,
             "elapsed_min": round((time.time() - t_start) / 60, 1),
         }
+        if has_refine_stats:
+            ref_total = ref_seen + ref_unseen
+            diag.update({
+                "eval_particle_refines_total": int(ref_total),
+                "eval_particle_refines_seen": int(ref_seen),
+                "eval_particle_refines_unseen": int(ref_unseen),
+                "eval_particle_refines_per_ep": round(ref_total / float(max(1, ep_total)), 3),
+                "eval_ood_checks_total": int(ood_total),
+            })
         diag.update(agent.diagnostics())
         writer.add_diag(diag)
         log(f"[{agent.name}] step {global_step:7d}/{total_steps} | seen {seen_mean:6.2f} "

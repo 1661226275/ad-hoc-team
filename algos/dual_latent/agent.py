@@ -156,6 +156,8 @@ class DualLatentAgent(Agent):
             self.q_omega_target_mode = "mve"
         self.use_s_net_slow = bool(cfg.get("use_s_net_slow", False))
         self.s_net_slow_tau = float(cfg.get("s_net_slow_tau", 0.005))
+        self.inf_shortcut_fix = bool(cfg.get("inf_shortcut_fix", False))
+        self.single_team_mode = False
         self.dg_freeze_on_plateau = bool(cfg.get("dg_freeze_on_plateau", False))
         self.dg_freeze_mode = cfg.get("dg_freeze_mode", "full")
         assert self.dg_freeze_mode in ("full", "kl_retention")
@@ -163,6 +165,15 @@ class DualLatentAgent(Agent):
         self._dg_frozen_ref = None
         self._dg_acc_ema = None
         self._dg_acc_hist = []
+        self.imagine_gate_mode = str(cfg.get("imagine_gate_mode", "acc_plateau"))
+        assert self.imagine_gate_mode in ("acc_plateau", "nll_plateau")
+        self._dg_nll_ema = None
+        self._dg_nll_hist = []
+        self._dg_nll_consec = 0
+        self._dg_nll_last_checked_step = -1
+        self.gate_open_step = None
+        self.gate_reason = None
+        self.dg_val_buffer = deque(maxlen=int(cfg.get("dg_val_max_episodes", 512)))
 
         self.use_local_channel = bool(cfg.get("use_local_channel", True)) and (spec.env == "pursuit")
         self.dual_beta = float(cfg.get("dual_beta", 0.0))
@@ -239,6 +250,10 @@ class DualLatentAgent(Agent):
         cfg = self.cfg
         dev = self.device
         self.K_r = int(K_r)
+        self.single_team_mode = (self.K_r < 2)
+        if self.single_team_mode:
+            self.use_imagined = False
+            self.imagination_active = False
         self._dg_frozen_ref = None
         self.real_buffer = StratifiedEpisodeBuffer(
             self.K_r,
@@ -320,6 +335,14 @@ class DualLatentAgent(Agent):
             w_img_max=float(cfg.get("w_img_max", 0.4)),
             use_target_for_svd=bool(cfg.get("svd_use_target", False)),
         )
+        if self.single_team_mode:
+            self.response.d_eff = 0
+            self.response.basis_frozen = True
+            self.response.basis_permanently_frozen = True
+            self.response.last_svd_energy = 1.0
+            self.response.last_rel_residual = 0.0
+            self.response.Y_exact.zero_()
+            self.response.Y_bar.zero_()
 
         # Zone 3: Local Inference (GRU_id + normalized s_theta + D_L)
         self.s_net = LikelihoodRatioNet(
@@ -456,6 +479,8 @@ class DualLatentAgent(Agent):
         refresh_every = int(self.cfg.get("actor_refresh_every", 500))
         if self._train_local_actor is None or (self.total_steps - self._actor_refresh_step) >= refresh_every:
             Z_exec, Y_exec, pw_exec = self._exec_anchors()
+            eff_channel = None if self.single_team_mode else self._channel(cpu=True)
+            eff_y_src = "zero" if self.single_team_mode else self.ql_y_source
             self._train_local_actor = DualLatentEvalActor(
                 to_cpu_copy(self._ql_s_net()),
                 to_cpu_copy(self.behavior.D_L),
@@ -469,7 +494,7 @@ class DualLatentAgent(Agent):
                 0.0,
                 0,
                 self.infer_mode,
-                self.ql_y_source,
+                eff_y_src,
                 self.spec.env,
                 self.spec.world_size,
                 self.spec.view_radius,
@@ -477,9 +502,9 @@ class DualLatentAgent(Agent):
                 self.dom.num_actions,
                 particle_steps=int(self.cfg.get("particle_steps", 5)),
                 particle_lr=float(self.cfg.get("particle_lr", 0.1)),
-                channel=self._channel(cpu=True),
+                channel=eff_channel,
                 shared_local_gru=self.shared_local_gru,
-                order_to_idx=(self._order_to_idx if self.ql_y_source == "true" else None),
+                order_to_idx=(self._order_to_idx if eff_y_src == "true" else None),
             )
             self._actor_refresh_step = self.total_steps
         return self._train_local_actor
@@ -583,45 +608,58 @@ class DualLatentAgent(Agent):
             )
             if not freeze_full:
                 self._train_dg_steps(int(cfg.get("dg_steps_per_update", 2)))
-            if self.use_local_channel:
+            if self.use_local_channel and (not self.single_team_mode):
                 self._train_loc_ev_steps(int(cfg.get("loc_ev_steps_per_update", 2)))
 
         if self.total_steps % int(cfg.get("q_omega_update_every", 80)) == 0:
             self._train_q_omega_steps(int(cfg.get("q_omega_steps_per_update", 1)))
 
-        # One-time SVD upgrade once trajectories are rich
-        svd_up_step = int(cfg.get("svd_upgrade_step", 60000))
-        min_up = int(cfg.get("svd_upgrade_min_plan", 60))
-        ready_up = (self.plan_episodes >= min_up) if self.use_vg_mcts else (len(self.real_buffer) >= min_up)
-        if (not self.svd_upgraded) and self.total_steps >= svd_up_step and ready_up:
-            self._upgrade_svd_basis()
+        if not self.single_team_mode:
+            # One-time SVD upgrade once trajectories are rich
+            svd_up_step = int(cfg.get("svd_upgrade_step", 60000))
+            min_up = int(cfg.get("svd_upgrade_min_plan", 60))
+            ready_up = (self.plan_episodes >= min_up) if self.use_vg_mcts else (len(self.real_buffer) >= min_up)
+            if (not self.svd_upgraded) and self.total_steps >= svd_up_step and ready_up:
+                self._upgrade_svd_basis()
 
-        if self.total_steps % int(cfg.get("label_refresh_every", 5000)) == 0:
-            Z_all = self.response.all_codes(self.behavior.Z_real)
-            periodic = bool(cfg.get("svd_periodic_refit", False))
-            refit_every = int(cfg.get("svd_refit_every", 50000))
-            refit = self.response.refresh_labels(
-                self.Q_omega, self.behavior.D_G, self.env_model, Z_all,
-                ema_alpha=float(cfg.get("y_ema_alpha", 0.1)),
-                energy_loss_thresh=float(cfg.get("svd_refit_energy_loss", 0.20)),
-                cooldown=int(cfg.get("svd_refit_cooldown", 100000)),
-                global_step=self.total_steps,
-                periodic_refit=periodic,
-                refit_every=refit_every,
-                recenter_a_bar=bool(cfg.get("svd_recenter_a_bar", False)),
-            )
-            if refit:
-                self._train_g_omega(int(cfg.get("g_omega_steps", 60)))
-                self._train_local_actor = None
-            else:
-                self._train_g_omega(int(cfg.get("g_omega_steps_per_update", 20)))
+            if self.total_steps % int(cfg.get("label_refresh_every", 5000)) == 0:
+                Z_all = self.response.all_codes(self.behavior.Z_real)
+                periodic = bool(cfg.get("svd_periodic_refit", False))
+                refit_every = int(cfg.get("svd_refit_every", 50000))
+                refit = self.response.refresh_labels(
+                    self.Q_omega, self.behavior.D_G, self.env_model, Z_all,
+                    ema_alpha=float(cfg.get("y_ema_alpha", 0.1)),
+                    energy_loss_thresh=float(cfg.get("svd_refit_energy_loss", 0.20)),
+                    cooldown=int(cfg.get("svd_refit_cooldown", 100000)),
+                    global_step=self.total_steps,
+                    periodic_refit=periodic,
+                    refit_every=refit_every,
+                    recenter_a_bar=bool(cfg.get("svd_recenter_a_bar", False)),
+                )
+                if refit:
+                    self._train_g_omega(int(cfg.get("g_omega_steps", 60)))
+                    self._train_local_actor = None
+                else:
+                    self._train_g_omega(int(cfg.get("g_omega_steps_per_update", 20)))
 
         # Gated & ramped imagination
-        if self.use_imagined and (not self.imagination_active):
-            if self.total_steps % int(cfg.get("imagine_check_every", 2000)) == 0:
-                self._check_imagination_gate()
+        if self.imagine_gate_mode == "nll_plateau":
+            nll_every = int(cfg.get("dg_nll_eval_every", 25000))
+            if (not self.imagination_active) and (self.total_steps % nll_every == 0):
+                self._eval_dg_val_nll()
+            if self.use_imagined and (not self.single_team_mode) and (not self.imagination_active):
+                fallback_steps = int(cfg.get("imagine_fallback_steps", 1000000))
+                if (self.total_steps % nll_every == 0) or (
+                    self.total_steps >= fallback_steps
+                    and self.total_steps % int(cfg.get("imagine_check_every", 2000)) == 0
+                ):
+                    self._check_imagination_gate()
+        else:
+            if self.use_imagined and (not self.single_team_mode) and (not self.imagination_active):
+                if self.total_steps % int(cfg.get("imagine_check_every", 2000)) == 0:
+                    self._check_imagination_gate()
 
-        if self.use_imagined and self.imagination_active:
+        if self.use_imagined and (not self.single_team_mode) and self.imagination_active:
             if self.total_steps % int(cfg.get("imagine_every", 50000)) == 0:
                 self._outer_imagine_round()
 
@@ -632,8 +670,9 @@ class DualLatentAgent(Agent):
             if self.use_vg_mcts and vg_img_every > 0 and self.total_steps % vg_img_every == 0 and self.response.K_g > 0:
                 self._imagine_vg_plans(int(cfg.get("vg_img_episodes", 4)))
 
-        if self.total_steps % int(cfg.get("inf_update_every", 40)) == 0:
-            self._train_inf_steps(int(cfg.get("inf_steps_per_update", 2)))
+        if (not self.single_team_mode) or self.shared_local_gru:
+            if self.total_steps % int(cfg.get("inf_update_every", 40)) == 0:
+                self._train_inf_steps(int(cfg.get("inf_steps_per_update", 2)))
 
         if self.total_steps % int(cfg.get("ql_update_every", 80)) == 0:
             self._train_ql_steps(int(cfg.get("ql_steps_per_update", 1)))
@@ -658,7 +697,18 @@ class DualLatentAgent(Agent):
             "kind": self._ep_kind,
         }
         self.total_episodes += 1
-        self.real_buffer.add(rec, self.rng)
+        holdout_mod = int(self.cfg.get("dg_val_holdout_mod", 10))
+        is_dg_val = (
+            self.imagine_gate_mode == "nll_plateau"
+            and self._ep_kind != "plan"
+            and holdout_mod > 0
+            and (self.total_episodes % holdout_mod == 0)
+            and len(self.real_buffer) >= max(2, 2 * self.K_r)
+        )
+        if is_dg_val:
+            self.dg_val_buffer.append(rec)
+        else:
+            self.real_buffer.add(rec, self.rng)
 
         # Condition C3: exclude privileged MCTS plan episodes from inference & local replay
         if self._ep_kind != "plan":
@@ -706,7 +756,9 @@ class DualLatentAgent(Agent):
             return 0.0
         if not any(len(b) > 0 for b in self.img_anchor_eps):
             return 0.0
-        return float(self.response.p_w[self.K_r:].sum().item())
+        raw_max = self.cfg.get("img_batch_frac_max", None)
+        ql_img_max = self.response.w_img_max if raw_max is None else float(raw_max)
+        return min(1.0, max(0.0, self._img_ramp() * ql_img_max))
 
     def _inf_model_frac(self):
         if not self.imagination_active:
@@ -776,6 +828,14 @@ class DualLatentAgent(Agent):
             if n_pruned > 0:
                 self.img_anchor_pools = [self.img_anchor_pools[m] for m in kept]
                 self.img_anchor_eps = [self.img_anchor_eps[m] for m in kept]
+                for new_m, (pool_m, eps_m) in enumerate(zip(self.img_anchor_pools, self.img_anchor_eps)):
+                    new_ai = self.K_r + new_m
+                    for ep in eps_m:
+                        ep["anchor_idx"] = new_ai
+                    if isinstance(pool_m, list):
+                        for item in pool_m:
+                            if isinstance(item, dict) and "anchor_idx" in item:
+                                item["anchor_idx"] = new_ai
                 kept_vg = deque()
                 vg_steps = 0
                 for e in self.vg_img_replay:
@@ -815,37 +875,105 @@ class DualLatentAgent(Agent):
             self.last["imagined_added"] = added
         self.response.update_prior_weights(ramp=self._img_ramp())
 
+    def _eval_dg_val_nll(self):
+        if not self.dg_val_buffer or not self.built:
+            return None
+        bs = min(len(self.dg_val_buffer), int(self.cfg.get("dg_val_batch_episodes", 64)))
+        idxs = self.rng.choice(len(self.dg_val_buffer), size=bs, replace=False)
+        eps = [self.dg_val_buffer[int(i)] for i in idxs]
+        keys_arr, lengths = pad_sequences([e["keys"][:-1] for e in eps], dtype=np.int64)
+        mates_arr, _ = pad_sequences([e["mates"] for e in eps], dtype=np.int64)
+        B, T = mates_arr.shape[:2]
+        keys_seq = torch.as_tensor(keys_arr, dtype=torch.long, device=self.device)
+        mates_seq = torch.as_tensor(mates_arr, dtype=torch.long, device=self.device)
+        lengths_t = torch.as_tensor(lengths, dtype=torch.long, device=self.device)
+        mask = (torch.arange(T, device=self.device)[None, :] < lengths_t[:, None]).float()
+        team_ids = torch.as_tensor([e["team_id"] for e in eps], dtype=torch.long, device=self.device)
+        was_train = self.behavior.D_G.training
+        self.behavior.D_G.eval()
+        with torch.no_grad():
+            tm_feats = self.env_model.teammate_features(keys_seq)
+            _, ce_mean, _ = self.behavior.loss_dg_seq(tm_feats, mates_seq, team_ids, mask, lambda_z=0.0)
+        if was_train:
+            self.behavior.D_G.train()
+        nll_val = float(ce_mean.item()) / float(max(1, self.dom.N))
+        alpha = float(self.cfg.get("dg_nll_ema_alpha", 0.3))
+        self._dg_nll_ema = nll_val if self._dg_nll_ema is None else ((1.0 - alpha) * self._dg_nll_ema + alpha * nll_val)
+        win = int(self.cfg.get("dg_nll_window", 100000))
+        self._dg_nll_hist.append((int(self.total_steps), float(self._dg_nll_ema)))
+        self._dg_nll_hist = [(s, v) for s, v in self._dg_nll_hist if (int(self.total_steps) - s) <= 2 * win + 50000]
+        self.last["dg_val_nll"] = nll_val
+        self.last["dg_nll_ema"] = float(self._dg_nll_ema)
+        return nll_val
+
     def _check_imagination_gate(self):
         cfg = self.cfg
-        if self.total_steps < int(cfg.get("imagine_min_steps", 200000)):
-            return False
-        if self.use_vg_mcts and self.plan_episodes < int(cfg.get("imagine_min_plan_eps", 100)):
-            return False
-        pred_acc = self.env_model.predator_movement_accuracy(512)
-        rew_loss = float(self.last.get("reward_loss", float("nan")))
-        dg_acc = float(self.last.get("dg_acc", 0.0))
-        loss_vg = float(self.last.get("loss_vg", 1.0))
-        if math.isnan(pred_acc) or pred_acc < float(cfg.get("imagine_pred_acc_thresh", 0.90)):
-            return False
-        if math.isnan(rew_loss) or rew_loss > float(cfg.get("imagine_rew_loss_thresh", 0.05)):
-            return False
-        if math.isnan(dg_acc) or dg_acc < float(cfg.get("imagine_dg_acc_thresh", 0.78)):
-            return False
-        if self.use_vg_mcts and (math.isnan(loss_vg) or loss_vg > float(cfg.get("imagine_vg_loss_thresh", 0.08))):
-            return False
-
-        if self.dg_freeze_on_plateau:
-            if self._dg_acc_ema is None or self._dg_acc_ema < float(cfg.get("imagine_dg_acc_thresh", 0.80)):
+        if self.imagine_gate_mode == "nll_plateau":
+            min_steps = int(cfg.get("imagine_min_steps", 700000))
+            if self.total_steps < min_steps:
                 return False
-            win = int(cfg.get("dg_plateau_window", 100000))
-            delta = float(cfg.get("dg_plateau_delta", 0.008))
-            max_st = int(cfg.get("dg_plateau_max_steps", 550000))
-            self._dg_acc_hist.append((int(self.total_steps), float(self._dg_acc_ema)))
-            self._dg_acc_hist = [(s, v) for s, v in self._dg_acc_hist if (int(self.total_steps) - s) <= 2 * win]
-            if int(self.total_steps) < max_st:
-                older = [v for s, v in self._dg_acc_hist if (int(self.total_steps) - s) >= win]
-                if (not older) or ((float(self._dg_acc_ema) - float(older[-1])) >= delta):
+            fallback_steps = int(cfg.get("imagine_fallback_steps", 1000000))
+            win = int(cfg.get("dg_nll_window", 100000))
+            rel_thresh = float(cfg.get("dg_nll_rel_drop_thresh", 0.01))
+            consec_req = int(cfg.get("dg_nll_consec_required", 2))
+            reason = None
+            if self._dg_nll_ema is not None and self.total_steps != self._dg_nll_last_checked_step:
+                self._dg_nll_last_checked_step = int(self.total_steps)
+                older = [v for s, v in self._dg_nll_hist if (int(self.total_steps) - s) >= win]
+                if older:
+                    old_v = float(older[-1])
+                    cur_v = float(self._dg_nll_ema)
+                    rel_drop = (old_v - cur_v) / max(abs(old_v), 1e-8)
+                    self.last["dg_nll_rel_drop"] = float(rel_drop)
+                    if rel_drop < rel_thresh:
+                        self._dg_nll_consec += 1
+                    else:
+                        self._dg_nll_consec = 0
+                    self.last["dg_nll_consec"] = int(self._dg_nll_consec)
+                    if self._dg_nll_consec >= consec_req:
+                        reason = "plateau"
+            if reason is None and self.total_steps >= fallback_steps:
+                reason = "fallback"
+            if reason is None:
+                return False
+            self.gate_reason = reason
+            self.gate_open_step = int(self.total_steps)
+            self.last["gate_reason"] = reason
+            self.last["gate_open_step"] = int(self.total_steps)
+        else:
+            if self.total_steps < int(cfg.get("imagine_min_steps", 200000)):
+                return False
+            if self.use_vg_mcts and self.plan_episodes < int(cfg.get("imagine_min_plan_eps", 100)):
+                return False
+            pred_acc = self.env_model.predator_movement_accuracy(512)
+            rew_loss = float(self.last.get("reward_loss", float("nan")))
+            dg_acc = float(self.last.get("dg_acc", 0.0))
+            loss_vg = float(self.last.get("loss_vg", 1.0))
+            if math.isnan(pred_acc) or pred_acc < float(cfg.get("imagine_pred_acc_thresh", 0.90)):
+                return False
+            if math.isnan(rew_loss) or rew_loss > float(cfg.get("imagine_rew_loss_thresh", 0.05)):
+                return False
+            if math.isnan(dg_acc) or dg_acc < float(cfg.get("imagine_dg_acc_thresh", 0.78)):
+                return False
+            if self.use_vg_mcts and (math.isnan(loss_vg) or loss_vg > float(cfg.get("imagine_vg_loss_thresh", 0.08))):
+                return False
+
+            if self.dg_freeze_on_plateau:
+                if self._dg_acc_ema is None or self._dg_acc_ema < float(cfg.get("imagine_dg_acc_thresh", 0.80)):
                     return False
+                win = int(cfg.get("dg_plateau_window", 100000))
+                delta = float(cfg.get("dg_plateau_delta", 0.008))
+                max_st = int(cfg.get("dg_plateau_max_steps", 550000))
+                self._dg_acc_hist.append((int(self.total_steps), float(self._dg_acc_ema)))
+                self._dg_acc_hist = [(s, v) for s, v in self._dg_acc_hist if (int(self.total_steps) - s) <= 2 * win]
+                if int(self.total_steps) < max_st:
+                    older = [v for s, v in self._dg_acc_hist if (int(self.total_steps) - s) >= win]
+                    if (not older) or ((float(self._dg_acc_ema) - float(older[-1])) >= delta):
+                        return False
+            self.gate_reason = "acc_plateau"
+            self.gate_open_step = int(self.total_steps)
+            self.last["gate_reason"] = self.gate_reason
+            self.last["gate_open_step"] = int(self.total_steps)
 
         self.imagination_active = True
         self.imagination_start_step = self.total_steps
@@ -1335,17 +1463,31 @@ class DualLatentAgent(Agent):
         for _ in range(n_episodes):
             u = float(self.rng.random())
             if self.response.K_g > 0:
-                if u < 0.50:
-                    ai = int(self.K_r + self.rng.integers(self.response.K_g))
-                    z_codes.append(Z_all[ai].detach())
-                    anchor_idxs.append(ai)
-                elif u < 0.85:
-                    ai = int(self.rng.integers(self.response.K_r))
-                    z_codes.append(Z_all[ai].detach())
-                    anchor_idxs.append(ai)
+                if self.inf_shortcut_fix:
+                    p_pr = 0.10 if float(self.lambda_nce) > 0.0 else 0.0
+                    if u < p_pr:
+                        z_codes.append(sigma0 * torch.randn((self.z_dim,), device=dev, generator=self.gen))
+                        anchor_idxs.append(-1)
+                    elif u < p_pr + 0.5 * (1.0 - p_pr):
+                        ai = int(self.K_r + self.rng.integers(self.response.K_g))
+                        z_codes.append(Z_all[ai].detach())
+                        anchor_idxs.append(ai)
+                    else:
+                        ai = int(self.rng.integers(self.response.K_r))
+                        z_codes.append(Z_all[ai].detach())
+                        anchor_idxs.append(ai)
                 else:
-                    z_codes.append(sigma0 * torch.randn((self.z_dim,), device=dev, generator=self.gen))
-                    anchor_idxs.append(-1)
+                    if u < 0.50:
+                        ai = int(self.K_r + self.rng.integers(self.response.K_g))
+                        z_codes.append(Z_all[ai].detach())
+                        anchor_idxs.append(ai)
+                    elif u < 0.85:
+                        ai = int(self.rng.integers(self.response.K_r))
+                        z_codes.append(Z_all[ai].detach())
+                        anchor_idxs.append(ai)
+                    else:
+                        z_codes.append(sigma0 * torch.randn((self.z_dim,), device=dev, generator=self.gen))
+                        anchor_idxs.append(-1)
             else:
                 if u < 0.75:
                     ai = int(self.rng.integers(self.response.K_r))
@@ -1473,11 +1615,7 @@ class DualLatentAgent(Agent):
             if not real_pool:
                 return []
             non_empty_img = [b for b in self.img_anchor_eps if len(b) > 0]
-            alpha_img = (
-                float(self.response.p_w[self.K_r:].sum().item())
-                if (self.imagination_active and self.response.K_g > 0 and non_empty_img)
-                else 0.0
-            )
+            alpha_img = self._current_img_frac() if non_empty_img else 0.0
             n_img = int(self.rng.binomial(batch_size, min(1.0, max(0.0, alpha_img))))
             n_real = batch_size - n_img
             eps = [real_pool[int(i)] for i in self.rng.integers(len(real_pool), size=n_real)] if n_real > 0 else []
@@ -1488,6 +1626,61 @@ class DualLatentAgent(Agent):
         return self._sample_zone3_batch(batch_size)[0]
 
     def _sample_zone3_batch(self, batch_size):
+        if self.inf_shortcut_fix:
+            K_r = self.K_r
+            K_g = self.response.K_g
+            K = K_r + K_g
+            p_w_np = self.response.p_w.detach().cpu().numpy().astype(np.float64)
+            avail = np.array(
+                [1.0 if len(self.real_model_eps[k]) > 0 else 0.0 for k in range(K_r)]
+                + [1.0 if len(self.img_anchor_eps[m]) > 0 else 0.0 for m in range(K_g)],
+                dtype=np.float64,
+            )
+            q_anc = p_w_np[:K] * avail
+            if float(q_anc.sum()) > 0.0:
+                q_anc = q_anc / float(q_anc.sum())
+            pr_avail = len(self.prior_model_eps) > 0
+            has_mod_anc = float(q_anc.sum()) > 0.0
+            p_pr_in_mod = (
+                0.10 if (pr_avail and float(self.lambda_nce) > 0.0 and has_mod_anc)
+                else (1.0 if (pr_avail and not has_mod_anc) else 0.0)
+            )
+            r_mod = self._inf_model_frac()
+            if r_mod > 0.0 and (has_mod_anc or pr_avail):
+                p_re = 1.0 - r_mod
+                p_mod_anc = r_mod * (1.0 - p_pr_in_mod)
+                p_pr = r_mod * p_pr_in_mod
+            else:
+                p_re, p_mod_anc, p_pr = 1.0, 0.0, 0.0
+
+            probs = np.array([p_re, p_mod_anc, p_pr], dtype=np.float64)
+            probs = probs / probs.sum()
+            counts = self.rng.multinomial(int(batch_size), probs)
+            n_re, n_mod_anc, n_pr = int(counts[0]), int(counts[1]), int(counts[2])
+
+            real_src = self.inf_real_buffer if len(self.inf_real_buffer) > 0 else self.real_buffer
+            eps = []
+            if n_re > 0:
+                eps.extend(real_src.sample(n_re, hist_frac=self.hist_real_frac, rng=self.rng))
+            if n_mod_anc > 0 and has_mod_anc:
+                ais = self.rng.choice(K, size=n_mod_anc, p=q_anc)
+                for ai in ais:
+                    ai_i = int(ai)
+                    bkt = self.real_model_eps[ai_i] if ai_i < K_r else self.img_anchor_eps[ai_i - K_r]
+                    eps.append(bkt[int(self.rng.integers(len(bkt)))])
+            if n_pr > 0 and pr_avail:
+                idx = self.rng.integers(len(self.prior_model_eps), size=n_pr)
+                eps.extend(self.prior_model_eps[int(i)] for i in idx)
+
+            mix_probs = {
+                "real_env": float(probs[0]),
+                "mod_anc": float(probs[1]),
+                "prior": float(probs[2]),
+                "q_anc": q_anc.tolist(),
+                "p_pr_in_mod": float(p_pr_in_mod),
+            }
+            return eps, mix_probs
+
         rm_avail = [b for b in self.real_model_eps if len(b) > 0]
         im_avail = [b for b in self.img_anchor_eps if len(b) > 0] if self.response.K_g > 0 else []
         pr_avail = len(self.prior_model_eps) > 0
@@ -1549,6 +1742,64 @@ class DualLatentAgent(Agent):
         ]
         surv_pr = self._kaplan_meier_survival(list(self.prior_model_eps), T, H, step_decay=decay)
 
+        if self.inf_shortcut_fix:
+            q_anc = np.asarray(mix_probs.get("q_anc", np.zeros(K)), dtype=np.float32)
+            p_pr_in_mod = float(mix_probs.get("p_pr_in_mod", 0.0))
+            prior_mod_np = np.zeros((T, K), dtype=np.float32)
+            for k in range(K_r):
+                if q_anc[k] > 0.0:
+                    prior_mod_np[:, k] = q_anc[k] * surv_rm[k]
+            for m in range(K_g):
+                if q_anc[K_r + m] > 0.0:
+                    prior_mod_np[:, K_r + m] = q_anc[K_r + m] * surv_im[m]
+            train_prior_model_t = torch.as_tensor(prior_mod_np, dtype=torch.float32, device=dev)
+
+            prior_np = prior_mod_np * float(mix_probs.get("mod_anc", 0.0))
+            p_re_k = float(mix_probs.get("real_env", 1.0)) / float(max(1, K_r))
+            for k in range(K_r):
+                prior_np[:, k] += p_re_k
+            train_prior_t = torch.as_tensor(prior_np, dtype=torch.float32, device=dev)
+
+            # Model-only negative pool for model-source InfoNCE
+            mod_codes, mod_cols = [], []
+            has_mod_anc = float(q_anc.sum()) > 0.0
+            pr_avail = len(self.prior_model_eps) > 0
+            if has_mod_anc or pr_avail:
+                q_norm = q_anc.astype(np.float64)
+                if has_mod_anc:
+                    q_norm = q_norm / q_norm.sum()
+                n_pr_pool = int(round(pool_size * p_pr_in_mod)) if pr_avail else 0
+                n_anc_pool = pool_size - n_pr_pool if has_mod_anc else 0
+                if n_anc_pool > 0:
+                    ais = self.rng.choice(K, size=n_anc_pool, p=q_norm)
+                    Z_all = self.response.all_codes(self.behavior.Z_real).detach()
+                    for ai in ais:
+                        ai_i = int(ai)
+                        mod_codes.append(Z_all[ai_i])
+                        mod_cols.append(surv_rm[ai_i] if ai_i < K_r else surv_im[ai_i - K_r])
+                if n_pr_pool > 0:
+                    idx = self.rng.integers(len(self.prior_model_eps), size=n_pr_pool)
+                    for i in idx:
+                        ep_p = self.prior_model_eps[int(i)]
+                        mod_codes.append(torch.as_tensor(ep_p["z_code"], dtype=torch.float32, device=dev))
+                        mod_cols.append(surv_pr)
+            if mod_codes:
+                neg_pool_model = torch.stack(mod_codes, dim=0)
+                neg_weights_model = torch.as_tensor(np.stack(mod_cols, axis=1), dtype=torch.float32, device=dev)
+            else:
+                neg_pool_model = None
+                neg_weights_model = None
+            neg_pool_real = self.behavior.Z_real.detach()
+            return {
+                "train_prior_t": train_prior_t,
+                "train_prior_model_t": train_prior_model_t,
+                "neg_pool": (neg_pool_model if neg_pool_model is not None else neg_pool_real),
+                "neg_weights": neg_weights_model,
+                "neg_pool_real": neg_pool_real,
+                "neg_pool_model": neg_pool_model,
+                "neg_weights_model": neg_weights_model,
+            }
+
         rm_avail = sum(1 for b in self.real_model_eps if len(b) > 0)
         im_avail = sum(1 for b in self.img_anchor_eps if len(b) > 0) if K_g > 0 else 0
 
@@ -1585,7 +1836,15 @@ class DualLatentAgent(Agent):
                     nw_cols.append(surv_pr)
         neg_codes = torch.stack(codes, dim=0)
         neg_weights = torch.as_tensor(np.stack(nw_cols, axis=1), dtype=torch.float32, device=dev)
-        return train_prior_t, neg_codes, neg_weights
+        return {
+            "train_prior_t": train_prior_t,
+            "train_prior_model_t": None,
+            "neg_pool": neg_codes,
+            "neg_weights": neg_weights,
+            "neg_pool_real": None,
+            "neg_pool_model": None,
+            "neg_weights_model": None,
+        }
 
     def _collate_episodes(self, eps):
         dev = self.device
@@ -1675,15 +1934,20 @@ class DualLatentAgent(Agent):
                     self.geom, self.behavior.D_loc_ev, batch["obs_full"],
                     batch["lengths"], Z_anc, float(self.cfg.get("loglik_eps", 0.01)),
                 )[:, :T]
-            train_prior_t, neg_pool, neg_weights = self._compute_zone3_weights(
+            z3w = self._compute_zone3_weights(
                 T, mix_probs, pool_size=max(bs * 2, 64),
             )
             loss, info = compute_inf_loss(
                 self.s_net, self.behavior, batch, Z_anc, Y_bar, self.response.p_w,
-                neg_pool, m_neg=m_neg, lam_ce=self.lambda_ce, lam_nce=self.lambda_nce,
+                z3w["neg_pool"], m_neg=m_neg, lam_ce=self.lambda_ce, lam_nce=self.lambda_nce,
                 lam_y=self.lambda_y, lam_dl=self.lambda_dl,
                 dual_beta=eff_dual_beta, infer_mode=self.infer_mode, L_bias=L_bias,
-                generator=self.gen, train_prior_t=train_prior_t, neg_weights=neg_weights,
+                generator=self.gen, train_prior_t=z3w["train_prior_t"], neg_weights=z3w["neg_weights"],
+                K_r=self.K_r, shortcut_fix=self.inf_shortcut_fix,
+                train_prior_model_t=z3w["train_prior_model_t"],
+                neg_pool_real=z3w["neg_pool_real"],
+                neg_pool_model=z3w["neg_pool_model"],
+                neg_weights_model=z3w["neg_weights_model"],
             )
             self.opt_inf.zero_grad()
             if eff_dual_beta > 0.0:
@@ -1719,7 +1983,7 @@ class DualLatentAgent(Agent):
         Z_anc = self.response.all_codes(self.behavior.Z_real)
         Y_anc = Z_anc if self.infer_mode == "behavior_mean" else self.response.Y_bar
         Z_exec, Y_exec, pw_exec = self._exec_anchors()
-        sigma_y = self._sigma_y()
+        sigma_y = 0.0 if self.single_team_mode else self._sigma_y()
 
         losses = []
         for _ in range(int(n_steps)):
@@ -1735,18 +1999,19 @@ class DualLatentAgent(Agent):
                 valid = valid[torch.randperm(len(valid), device=self.device, generator=self.gen)[:Smax]]
 
             L_full = None
-            if self.use_local_channel and self.behavior.D_loc_ev is not None:
+            if (not self.single_team_mode) and self.use_local_channel and self.behavior.D_loc_ev is not None:
                 L_full = sequence_L_rec(
                     self.geom, self.behavior.D_loc_ev, batch["obs_full"],
                     batch["lengths"], Z_exec, float(self.cfg.get("loglik_eps", 0.01)),
                 )
 
-            true_cond = Y_anc[batch["anchor_idx"].clamp_min(0)].detach() if self.ql_y_source == "true" else None
+            use_zero_y = (self.ql_y_source == "zero") or self.single_team_mode
+            true_cond = Y_anc[batch["anchor_idx"].clamp_min(0)].detach() if (self.ql_y_source == "true" and not self.single_team_mode) else None
             targets = compute_nstep_lookahead_targets(
                 self.Q_L_target, self._ql_s_net(), self.V_G, self.env_model, self.behavior.D_G,
                 batch, valid, Z_exec, Y_exec, pw_exec, sigma_y=sigma_y, gamma=self.gamma,
                 n_step=n_step, K=K_mc, M_cont=M_cont, chunk=chunk,
-                local_channel_L=L_full, zero_cond=(self.ql_y_source == "zero"),
+                local_channel_L=L_full, zero_cond=use_zero_y,
                 u_trunc=(self.u_trunc if (self.imagination_active and bool(self.cfg.get("ql_use_u_trunc", True))) else None),
                 reward_mode=self.reward_mode, true_cond=true_cond,
                 reward_scale=self.reward_scale, tail_source=self.ql_tail_source,
@@ -1755,7 +2020,7 @@ class DualLatentAgent(Agent):
             )
 
             with torch.no_grad():
-                if self.ql_y_source == "zero":
+                if use_zero_y:
                     cond = torch.zeros((batch["obs"].shape[0], T, self.cond_dim), device=self.device)
                 elif self.ql_y_source == "true":
                     cond = torch.zeros((batch["obs"].shape[0], T, self.cond_dim), device=self.device)
@@ -1815,38 +2080,41 @@ class DualLatentAgent(Agent):
         self.last.update(self.env_model.train_steps(
             int(cfg.get("init_env_steps", 200)), int(cfg.get("env_batch", 64))))
         self._train_dg_steps(int(cfg.get("init_dg_steps", 200)))
-        if self.use_local_channel:
+        if self.use_local_channel and (not self.single_team_mode):
             self._train_loc_ev_steps(int(cfg.get("init_loc_ev_steps", 100)))
         self._calibrate_u_trunc()
 
         self._train_q_omega_steps(int(cfg.get("init_q_omega_steps", 150)))
-        S_ref = self._sample_ref_episodes()
-        if S_ref is not None:
-            Z_all = self.response.all_codes(self.behavior.Z_real)
-            self.response.update_prior_weights()
-            self.response.fit_svd(
-                self.Q_omega, self.behavior.D_G, self.env_model, Z_all,
-                self.response.p_w, S_ref, reset_scale=True, global_step=self.total_steps,
-                freeze_basis=False,
-            )
-            self._train_g_omega(int(cfg.get("init_g_omega_steps", 100)))
+        if not self.single_team_mode:
+            S_ref = self._sample_ref_episodes()
+            if S_ref is not None:
+                Z_all = self.response.all_codes(self.behavior.Z_real)
+                self.response.update_prior_weights()
+                self.response.fit_svd(
+                    self.Q_omega, self.behavior.D_G, self.env_model, Z_all,
+                    self.response.p_w, S_ref, reset_scale=True, global_step=self.total_steps,
+                    freeze_basis=False,
+                )
+                self._train_g_omega(int(cfg.get("init_g_omega_steps", 100)))
 
-        self._train_inf_steps(int(cfg.get("init_inf_steps", 200)))
-        hard_update(self.s_net_slow, self.s_net)
-        Z_anc = self.response.all_codes(self.behavior.Z_real)
-        real_list = self.inf_real_buffer.recent_list(64) or self.real_buffer.recent_list(64)
-        self.ood_thresh = calibrate_ood_threshold(
-            self._ql_s_net(), self.behavior, real_list, Z_anc, self.response.p_w,
-            self.spec.env, self.spec.world_size, self.spec.view_radius,
-            self.dom.N, self.dom.num_actions, self.device,
-        )
+            self._train_inf_steps(int(cfg.get("init_inf_steps", 200)))
+            hard_update(self.s_net_slow, self.s_net)
+            Z_anc = self.response.all_codes(self.behavior.Z_real)
+            real_list = self.inf_real_buffer.recent_list(64) or self.real_buffer.recent_list(64)
+            self.ood_thresh = calibrate_ood_threshold(
+                self._ql_s_net(), self.behavior, real_list, Z_anc, self.response.p_w,
+                self.spec.env, self.spec.world_size, self.spec.view_radius,
+                self.dom.N, self.dom.num_actions, self.device,
+            )
+        else:
+            hard_update(self.s_net_slow, self.s_net)
         self._train_ql_steps(int(cfg.get("init_ql_steps", 60)))
         self.built = True
         self._train_local_actor = None
 
     # ------------------------------------------------------------------ Evaluation & Diagnostics
     def before_checkpoint(self, global_step):
-        if not self.built or global_step == 0:
+        if not self.built or global_step == 0 or self.single_team_mode:
             return
         Z_anc = self.response.all_codes(self.behavior.Z_real)
         real_list = self.inf_real_buffer.recent_list(64) or self.real_buffer.recent_list(64)
@@ -1915,6 +2183,9 @@ class DualLatentAgent(Agent):
     def make_eval_actor(self, condition, eval_session=None):
         if condition == "L":
             Z_exec, Y_exec, pw_exec = self._exec_anchors()
+            eff_kappa = 0.0 if self.single_team_mode else (self.kappa if self.built else 0.0)
+            eff_channel = None if self.single_team_mode else self._channel(cpu=True)
+            eff_y_src = "zero" if self.single_team_mode else self.ql_y_source
             return DualLatentEvalActor(
                 to_cpu_copy(self._ql_s_net()),
                 to_cpu_copy(self.behavior.D_L),
@@ -1925,10 +2196,10 @@ class DualLatentAgent(Agent):
                 pw_exec.detach().cpu(),
                 self.behavior.prior_sigma(),
                 self.ood_thresh,
-                self.kappa if self.built else 0.0,
+                eff_kappa,
                 self.n_particles,
                 self.infer_mode,
-                self.ql_y_source,
+                eff_y_src,
                 self.spec.env,
                 self.spec.world_size,
                 self.spec.view_radius,
@@ -1936,9 +2207,9 @@ class DualLatentAgent(Agent):
                 self.dom.num_actions,
                 particle_steps=int(self.cfg.get("particle_steps", 5)),
                 particle_lr=float(self.cfg.get("particle_lr", 0.1)),
-                channel=self._channel(cpu=True),
+                channel=eff_channel,
                 shared_local_gru=self.shared_local_gru,
-                order_to_idx=(self._order_to_idx if self.ql_y_source == "true" else None),
+                order_to_idx=(self._order_to_idx if eff_y_src == "true" else None),
             )
 
         Z_real_np = self.behavior.Z_real.detach().cpu().numpy()
@@ -1981,10 +2252,17 @@ class DualLatentAgent(Agent):
         mcts_ms = float(np.mean(self._plan_step_times)) if self._plan_step_times else float("nan")
         d = {
             "built": self.built,
+            "single_team_mode": self.single_team_mode,
+            "inf_shortcut_fix": self.inf_shortcut_fix,
             "shared_local_gru": self.shared_local_gru,
             "use_vg_mcts": self.use_vg_mcts,
             "use_s_net_slow": self.use_s_net_slow,
             "imagination_active": self.imagination_active,
+            "imagine_gate_mode": self.imagine_gate_mode,
+            "gate_open_step": self.gate_open_step if self.gate_open_step is not None else -1,
+            "gate_reason": self.gate_reason or "",
+            "dg_nll_ema": round(self._dg_nll_ema, 4) if self._dg_nll_ema is not None else float("nan"),
+            "dg_val_eps": len(self.dg_val_buffer),
             "dg_freeze_mode": self.dg_freeze_mode,
             "dg_frozen": bool(
                 self.imagination_active
@@ -2071,6 +2349,9 @@ class DualLatentAgent(Agent):
             "u_trunc": float(self.u_trunc),
             "ood_thresh": float(self.ood_thresh),
             "imagination_active": bool(self.imagination_active),
+            "imagination_start_step": (int(self.imagination_start_step) if self.imagination_start_step is not None else None),
+            "gate_open_step": (int(self.gate_open_step) if self.gate_open_step is not None else None),
+            "gate_reason": self.gate_reason,
         }
         torch.save(payload, path)
         return path

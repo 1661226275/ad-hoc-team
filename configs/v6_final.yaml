@@ -1,0 +1,103 @@
+# Frozen v6 Final Configuration (§1 + §3.3 + §4.4 + §6)
+base: [pursuit8_exp1.yaml, dual_latent.yaml]
+experiment: v6_final
+split_file: configs/experiment_splits.json
+split_id: rl4_s0
+
+total_steps: 3000000
+eval_every: 100000
+eval_set: all
+n_eval: 16
+n_eval_final: 64
+n_eval_final_ckpts: 5
+eval_workers: 8
+
+dual_latent:
+  gamma: 0.95
+  use_vg_mcts: false
+  q_omega_target_mode: mve
+  ql_tail_source: ql
+  ql_nstep: 5
+  q_all_samples: 4
+  q_cont_samples: 4
+  reward_mode: env
+  ql_shaping_weight: 1.0
+  use_s_net_slow: true
+
+  lambda_dl: 0.5
+  dual_beta: 0.0
+  kappa: 0.05
+  n_particles: 16
+
+  svd_periodic_refit: true
+  svd_recenter_a_bar: true
+  svd_use_target: true
+  svd_refit_cooldown: 50000
+  svd_refit_energy_loss: 0.4
+
+  use_imagined: true
+  dg_freeze_mode: kl_retention
+  dg_freeze_on_plateau: false
+  imagine_gate_mode: nll_plateau
+  imagine_min_steps: 700000
+  dg_nll_eval_every: 25000
+  dg_nll_ema_alpha: 0.3
+  dg_nll_window: 100000
+  dg_nll_rel_drop_thresh: 0.01
+  dg_nll_consec_required: 2
+  imagine_fallback_steps: 1000000
+  dg_val_holdout_mod: 10
+
+  max_imagined: 12
+  w_img_max: 0.25
+  img_batch_frac_max: 0.25
+  inf_shortcut_fix: true
+  save_model: true
+
+odits:
+  gamma: 0.95
+  batch_size: 128
+  update_every: episode
+  min_episodes: 128
+  buffer_episodes: 5000
+  eps_anneal_steps: 50000
+  target_update: 200
+  mi_detach_c: true
+  mi_q_input: cb
+  mi_c_shuffle: none
+  mi_diag: true
+  mi_diag_every: 50
+  save_model: true
+
+plastic_policy:
+  gamma: 0.95
+  final_exploration_timestep: 50000
+
+poam:
+  gamma: 0.95
+  hidden_dim: 64
+  ed_hidden_dim: 64
+  embed_dim: 64
+  n_ed_hidden_layers: 1
+  use_rnn: true
+  use_obs_norm: true
+  use_orthogonal_init: true
+  lr: 0.0005
+  ed_lr: 0.0005
+  optim_eps: 0.00001
+  grad_norm_clip: 10.0
+  ed_grad_norm_clip: 5.0
+  epochs: 5
+  n_minibatch: 1
+  ed_epochs: 1
+  n_ed_minibatch: 1
+  eps_clip: 0.1
+  entropy_coef: 0.05
+  gae_lambda: 0.95
+  standardise_rewards: true
+  use_adv_std: true
+  clip_value_loss: false
+  batch_episodes: 128
+  max_batch_steps: 6400
+  eval_greedy: true
+  save_model: true

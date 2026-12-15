@@ -61,7 +61,12 @@ def run_eval_task(task):
             ret += r
             steps += 1
             done = term or trunc
-        out.append({"episode_idx": ep, "return": ret, "steps": steps, "captured": int(term)})
+        row = {"episode_idx": ep, "return": ret, "steps": steps, "captured": int(term)}
+        if hasattr(actor, "episode_stats"):
+            est = actor.episode_stats()
+            if est:
+                row.update(est)
+        out.append(row)
         n_steps += steps
     dt = time.time() - t0
     return {"rows": out, "seconds": dt, "steps": n_steps, "tag": task.get("tag")}

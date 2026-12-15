@@ -498,6 +498,21 @@ class ResponseSpace:
     def fit_svd(self, Q_omega, D_G, env_model, Z_all, p_w, S_ref,
                 reset_scale=True, global_step=0, freeze_basis=False):
         """Compute weighted SVD of centered advantage profiles with Procrustes alignment."""
+        if Z_all.shape[0] < 2:
+            k_n = int(Z_all.shape[0])
+            self.S_ref = S_ref
+            self.V_d = None
+            self.a_bar = None
+            self.d_eff = 0
+            self.p_w = torch.ones(k_n, dtype=torch.float32, device=self.device) / float(max(1, k_n))
+            self.Y_exact = torch.zeros((k_n, self.d_y), dtype=torch.float32, device=self.device)
+            self.Y_bar = self.Y_exact.clone()
+            self.basis_frozen = True
+            self.basis_permanently_frozen = True
+            self.last_refit_step = int(global_step)
+            self.last_svd_energy = 1.0
+            self.last_rel_residual = 0.0
+            return self.Y_exact, torch.zeros(k_n, dtype=torch.float32, device=self.device)
         raw = self._raw_advantage_profiles(Q_omega, D_G, env_model, Z_all, S_ref)
         if reset_scale:
             self.q_scale = max(float(raw.std().item() * math.sqrt(float(raw.shape[1]))), 1e-2)

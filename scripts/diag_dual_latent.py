@@ -20,12 +20,12 @@ if ROOT not in sys.path:
 
 from algos.dual_latent.agent import DualLatentAgent
 from algos.dual_latent.control import compute_nstep_lookahead_targets, encode_q_seq, q_posterior_exact
-from algos.dual_latent.inference import posterior_expectation
+from algos.dual_latent.inference import posterior_expectation, posterior_weights
 from algos.dual_latent.response_space import ResponseSpace
 from algos.ours.local_channel_rec import RecLocalChannel, sequence_L_rec
 from algos.ours.nets_z import q_head
 from core.nets import pad_sequences, to_cpu_copy
-from core.protocol import eval_episode_seed, eval_teams, stable_seed, team_types
+from core.protocol import eval_episode_seed, eval_teams, parse_team_label, resolve_split, stable_seed, team_types
 from env.registry import make_env, spec_from_config
 
 
@@ -261,10 +261,35 @@ def svd_energy_decomposition(agent, seed=0):
     }
 
 
-def inference_quality_curve(agent, cfg_full, spec, seed, n_eval=16, max_t=40):
-    """Section I.4: E[||y_hat_t - y_k||^2], top-1 anchor acc, entropy, and img mass by step t."""
+def _diag_eval_context(cfg_full, spec, seed, meta=None):
+    """Resolve (eval_pairs, types_of_fn) from manifest split, meta.json, or legacy protocol."""
+    meta = meta or {}
+    resolved = resolve_split(cfg_full)
+    if resolved is not None:
+        _, ev_pairs, tmap, split_entry = resolved
+        tt_map = split_entry.get("_team_types_map", {})
+        return ev_pairs, (lambda t: tuple(tt_map[t]) if t in tt_map else parse_team_label(t, tmap))
+    if meta.get("team_types") and "eval_teams" in meta:
+        tt_map = meta["team_types"]
+        tr = list(meta.get("train_teams", []))
+        seen_policies = set(p for t in tr for p in parse_team_label(t, meta.get("type_map")))
+        ev_pairs = [(t, sum(1 for p in tt_map[t] if p not in seen_policies)) for t in meta["eval_teams"]]
+        return ev_pairs, (lambda t: tuple(tt_map[t]))
+    if meta.get("type_map") and "eval_teams" in meta:
+        tr = list(meta.get("train_teams", []))
+        seen_letters = set("".join(tr))
+        tmap = dict(meta["type_map"])
+        ev_pairs = [(t, sum(1 for c in t if c not in seen_letters)) for t in meta["eval_teams"]]
+        return ev_pairs, (lambda t: tuple(tmap[c] for c in t))
     experiment = cfg_full.get("experiment", "odits_m")
     env_name = cfg_full.get("env", spec.env)
+    ev_pairs = eval_teams(experiment, env_name, cfg_full.get("eval_set", "all"))
+    return ev_pairs, (lambda t: team_types(experiment, env_name, seed, t))
+
+
+def inference_quality_curve(agent, cfg_full, spec, seed, n_eval=16, max_t=40, meta=None):
+    """Section I.4: E[||y_hat_t - y_k||^2], top-1 anchor acc, entropy, and img mass by step t."""
+    _, types_of = _diag_eval_context(cfg_full, spec, seed, meta=meta)
     tr_labels = list(agent.train_labels)
     if not tr_labels:
         raise RuntimeError("Agent has no train_labels; cannot evaluate per-team inference curve.")
@@ -288,7 +313,7 @@ def inference_quality_curve(agent, cfg_full, spec, seed, n_eval=16, max_t=40):
 
     K_r = agent.K_r
     for k, team_str in enumerate(tr_labels):
-        t_types = team_types(experiment, env_name, seed, team_str)
+        t_types = types_of(team_str)
         y_true = Y_exec[k]
         rets, end_errs, end_accs = [], [], []
         for ep in range(int(n_eval)):
@@ -531,7 +556,8 @@ def one_step_model_bias_diagnostic(agent, meta=None, K_mc=8, max_eps_per_team=16
     """Per-team 1-step real vs model TD target bias and D_G teammate prediction accuracy."""
     agent.Q_L_target.eval()
     agent.behavior.D_G.eval()
-    tmap = (meta or {}).get("type_map", {})
+    tmap = (meta or {}).get("type_map") or {}
+    tt_map = (meta or {}).get("team_types") or {}
     A = agent.dom.num_actions
     dev = agent.device
     out = {}
@@ -591,16 +617,14 @@ def one_step_model_bias_diagnostic(agent, meta=None, K_mc=8, max_eps_per_team=16
     return out
 
 
-def eval_conditions_gl_g(agent, cfg_full, spec, seed, n_eval=16):
-    experiment = cfg_full.get("experiment", "odits_m")
-    env_name = cfg_full.get("env", spec.env)
-    ev_list = eval_teams(experiment, env_name, cfg_full.get("eval_set", "all"))
+def eval_conditions_gl_g(agent, cfg_full, spec, seed, n_eval=16, meta=None):
+    ev_list, types_of = _diag_eval_context(cfg_full, spec, seed, meta=meta)
     out = {}
     for cond in ("L", "GL", "G"):
         actor = agent.make_eval_actor(cond, None)
         seen_vals, unseen_vals = [], []
         for team_str, unseen in ev_list:
-            t_types = team_types(experiment, env_name, seed, team_str)
+            t_types = types_of(team_str)
             if not getattr(actor, "episode_independent", False):
                 actor.reset_team(stable_seed(seed, "actor", team_str, cond))
             rets = []
@@ -719,11 +743,10 @@ def svd_refit_displacement_diagnostic(agent, diag_jsonl_path=None, seed=0):
     return out
 
 
-def imagination_coverage_diagnostic(agent, cfg_full, spec, seed, n_eval=8, autodecode_steps=60, max_t=40):
+def imagination_coverage_diagnostic(agent, cfg_full, spec, seed, n_eval=8, autodecode_steps=60, max_t=40, meta=None):
     """Section 5.3 (1) global-autodecoding coverage, inference error vs y*, and imagined mass on unseen teams."""
-    experiment = cfg_full.get("experiment", "odits_m")
-    env_name = cfg_full.get("env", spec.env)
-    unseen_list = [(t, nu) for t, nu in eval_teams(experiment, env_name, cfg_full.get("eval_set", "all")) if nu > 0]
+    ev_list, types_of = _diag_eval_context(cfg_full, spec, seed, meta=meta)
+    unseen_list = [(t, nu) for t, nu in ev_list if nu > 0]
     if not unseen_list:
         raise RuntimeError("No unseen teams found.")
 
@@ -759,7 +782,7 @@ def imagination_coverage_diagnostic(agent, cfg_full, spec, seed, n_eval=8, autod
 
     try:
         for team_str, _ in unseen_list:
-            t_types = team_types(experiment, env_name, seed, team_str)
+            t_types = types_of(team_str)
             ep_recs, rets = [], []
             for ep in range(int(n_eval)):
                 ep_seed = eval_episode_seed(seed, team_str, ep)
@@ -931,10 +954,9 @@ def imagination_coverage_diagnostic(agent, cfg_full, spec, seed, n_eval=8, autod
     }
 
 
-def inference_cost_diagnostic(agent, cfg_full, spec, seed, n_eval=32):
+def inference_cost_diagnostic(agent, cfg_full, spec, seed, n_eval=32, meta=None):
     """Compare inferred vs oracle (true y_k) returns on the SAME Q_L weights over tr8."""
-    experiment = cfg_full.get("experiment", "odits_m")
-    env_name = cfg_full.get("env", spec.env)
+    _, types_of = _diag_eval_context(cfg_full, spec, seed, meta=meta)
     tr_labels = list(agent.train_labels)
     if not tr_labels:
         raise RuntimeError("Agent has no train_labels.")
@@ -947,7 +969,7 @@ def inference_cost_diagnostic(agent, cfg_full, spec, seed, n_eval=32):
             actor = agent.make_eval_actor("L", None)
             per_t = {}
             for team_str in tr_labels:
-                t_types = team_types(experiment, env_name, seed, team_str)
+                t_types = types_of(team_str)
                 rets = []
                 for ep in range(int(n_eval)):
                     ep_seed = eval_episode_seed(seed, team_str, ep)
@@ -987,6 +1009,158 @@ def inference_cost_diagnostic(agent, cfg_full, spec, seed, n_eval=32):
         "oracle_tr8": round(ora_m, 2),
         "inference_cost": round(ora_m - inf_m, 2),
         "per_team": per_team_diff,
+    }
+
+
+@torch.no_grad()
+def real_model_traj_inference_diagnostic(agent, n_episodes=16, max_t=40):
+    """Shortcut-fix sanity check: feed model-generated trajectories of real anchors (D_G(.|s, z_k) in M_hat)
+    into s_net over ALL K = K_r + K_g anchors and verify posterior remains on the true real anchor k."""
+    if not agent.init_keys:
+        raise RuntimeError("Agent has no init_keys to roll out model trajectories.")
+    dev = agent.device
+    K_r = int(agent.K_r)
+    K_g = int(agent.response.K_g)
+    H = int(agent.cfg.get("img_horizon", 40))
+    eps = float(agent.cfg.get("img_eps", 0.25))
+    A = agent.dom.num_actions
+
+    Z_exec, Y_exec, pw_exec = agent._exec_anchors()
+    Z_exec = Z_exec.detach().to(dev)
+    Y_exec = Y_exec.detach().to(dev)
+    pw_exec = pw_exec.detach().to(dev)
+    Z_all = agent.response.all_codes(agent.behavior.Z_real).detach().to(dev)
+
+    s_eval = agent._ql_s_net().to(dev)
+    s_eval.eval()
+    agent.Q_L.eval()
+    agent.behavior.D_G.eval()
+    v_anc = s_eval.embed_v(Z_exec)
+    channel = agent._channel(cpu=False)
+
+    init_list = list(agent.init_keys)
+    all_top1_all, all_top1_real, all_real_mass, all_true_prob, all_img_mass = [], [], [], [], []
+    per_anchor = {}
+
+    for k in range(K_r):
+        s0_idx = agent.rng.integers(len(init_list), size=int(n_episodes))
+        keys = torch.stack([init_list[int(i)] for i in s0_idx], dim=0).to(dev)
+        z_ep = Z_all[k:k + 1].expand(int(n_episodes), -1)
+
+        obs_seq = [agent.env_model.local_obs(keys).cpu().numpy()]
+        act_seq = []
+        active = torch.ones(int(n_episodes), dtype=torch.bool, device=dev)
+        alive_steps = np.zeros(int(n_episodes), dtype=np.int64)
+
+        h_id = torch.zeros((1, int(n_episodes), agent.id_hidden), device=dev)
+        h_c = torch.zeros((1, int(n_episodes), agent.c_hidden), device=dev)
+        prev_a = torch.zeros((int(n_episodes), 1, A), device=dev)
+        s_dg = agent.behavior.D_G.zero_state(int(n_episodes), device=dev)
+
+        for t in range(min(H, int(max_t))):
+            if not active.any():
+                break
+            obs_t = agent.env_model.local_obs(keys)
+            h_id_out, h_id = s_eval.encode_history(obs_t[:, None, :], prev_a, h_id)
+            if agent.shared_local_gru:
+                uQ = h_id_out
+            else:
+                uQ, h_c = encode_q_seq(agent.Q_L, obs_t[:, None, :], prev_a, h_c)
+            w_act = posterior_weights(s_eval, h_id_out[:, 0], Z_exec, pw_exec, v_anc=v_anc)
+            q_vals = q_posterior_exact(agent.Q_L, uQ[:, 0], Y_exec, w_act)
+            greedy_a = q_vals.argmax(dim=-1)
+            rand_a = torch.randint(A, (int(n_episodes),), device=dev, generator=agent.gen)
+            do_rand = torch.rand(int(n_episodes), device=dev, generator=agent.gen) < eps
+            a_t = torch.where(do_rand, rand_a, greedy_a)
+
+            tm_feats = agent.env_model.teammate_features(keys)
+            mates_t, _ = agent.behavior.D_G.sample_from_state(tm_feats, s_dg, z_ep, generator=agent.gen)
+            s_dg = agent.behavior.D_G.advance_step(tm_feats, F.one_hot(mates_t, A).float(), z_ep, s_dg)
+
+            joint = torch.cat([a_t[:, None], mates_t], dim=-1)
+            nxt_keys, _, term_t, u_t = agent.env_model.step(
+                keys, joint, reward_scale=agent.reward_scale, reward_mode=agent.reward_mode, generator=agent.gen,
+            )
+            high_u = (u_t > agent.u_trunc) & (t >= 1)
+            step_valid = active & (~high_u)
+            alive_steps += step_valid.cpu().numpy().astype(np.int64)
+            act_seq.append(a_t.cpu().numpy())
+            obs_seq.append(agent.env_model.local_obs(nxt_keys).cpu().numpy())
+            active = step_valid & (~term_t)
+            keys = nxt_keys
+            prev_a = F.one_hot(a_t[:, None], A).float()
+
+        ep_recs = []
+        for b in range(int(n_episodes)):
+            L_b = int(alive_steps[b])
+            if L_b < 2:
+                continue
+            ep_recs.append({
+                "obs": np.stack([obs_seq[t][b] for t in range(L_b + 1)], axis=0).astype(np.float32),
+                "act": np.asarray([act_seq[t][b] for t in range(L_b)], dtype=np.int64),
+            })
+        if not ep_recs:
+            continue
+
+        obs_arr, lengths = pad_sequences([e["obs"][:-1] for e in ep_recs])
+        obs_full_arr, _ = pad_sequences([e["obs"] for e in ep_recs])
+        act_arr, _ = pad_sequences([e["act"] for e in ep_recs], dtype=np.int64)
+        B_e, T_e = act_arr.shape
+        obs_b = torch.as_tensor(obs_arr, dtype=torch.float32, device=dev)
+        obs_full_b = torch.as_tensor(obs_full_arr, dtype=torch.float32, device=dev)
+        act_b = torch.as_tensor(act_arr, dtype=torch.long, device=dev)
+        len_b = torch.as_tensor(lengths, dtype=torch.long, device=dev)
+        prev_ab = torch.zeros((B_e, T_e, A), dtype=torch.float32, device=dev)
+        if T_e > 1:
+            prev_ab[:, 1:] = F.one_hot(act_b[:, :-1], A).float()
+
+        L_bias = None
+        if channel is not None and agent.behavior.D_loc_ev is not None:
+            L_bias = sequence_L_rec(
+                agent.geom, agent.behavior.D_loc_ev, obs_full_b,
+                len_b, Z_exec, float(agent.cfg.get("loglik_eps", 0.01)),
+            )[:, :T_e]
+
+        h_id_seq, _ = s_eval.encode_history(obs_b, prev_ab)
+        _, _, w_seq = posterior_expectation(
+            s_eval, h_id_seq, Z_exec, Y_exec, pw_exec,
+            kappa=0.0, infer_mode=agent.infer_mode, v_anc=v_anc, bias=L_bias,
+        )
+
+        k_t1_all, k_t1_real, k_rm, k_tp, k_im = [], [], [], [], []
+        for b_i, L_i in enumerate(lengths):
+            w_end = w_seq[b_i, max(0, int(L_i) - 1)]
+            k_t1_all.append(float(int(w_end.argmax().item()) == k))
+            k_t1_real.append(float(int(w_end[:K_r].argmax().item()) == k))
+            k_rm.append(float(w_end[:K_r].sum().item()))
+            k_tp.append(float(w_end[k].item()))
+            k_im.append(float(w_end[K_r:].sum().item()) if w_end.shape[0] > K_r else 0.0)
+
+        lbl = agent.train_labels[k] if k < len(agent.train_labels) else f"k{k}"
+        per_anchor[lbl] = {
+            "n_eps": len(ep_recs),
+            "top1_all": round(float(np.mean(k_t1_all)), 4),
+            "top1_real": round(float(np.mean(k_t1_real)), 4),
+            "real_mass_end": round(float(np.mean(k_rm)), 4),
+            "true_prob_end": round(float(np.mean(k_tp)), 4),
+            "img_mass_end": round(float(np.mean(k_im)), 4),
+        }
+        all_top1_all.extend(k_t1_all)
+        all_top1_real.extend(k_t1_real)
+        all_real_mass.extend(k_rm)
+        all_true_prob.extend(k_tp)
+        all_img_mass.extend(k_im)
+
+    return {
+        "K_r": K_r,
+        "K_g": K_g,
+        "n_eps_total": len(all_top1_all),
+        "top1_all": round(float(np.mean(all_top1_all)), 4) if all_top1_all else None,
+        "top1_real": round(float(np.mean(all_top1_real)), 4) if all_top1_real else None,
+        "real_mass_end": round(float(np.mean(all_real_mass)), 4) if all_real_mass else None,
+        "true_prob_end": round(float(np.mean(all_true_prob)), 4) if all_true_prob else None,
+        "img_mass_end": round(float(np.mean(all_img_mass)), 4) if all_img_mass else None,
+        "per_anchor": per_anchor,
     }
 
 

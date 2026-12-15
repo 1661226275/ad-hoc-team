@@ -351,11 +351,149 @@ class GreedyProbabilisticAgent(PursuitTeammate):
         return policy / policy.sum()
 
 
+class RandomAgent(PursuitTeammate):
+    """Dev-only teammate: uniform random movement."""
+
+    name = "random"
+    short = "RN"
+
+    def policy(self, state):
+        return random_policy(self._num_actions)
+
+
+class EpsGreedyAgent(PursuitTeammate):
+    """Dev-only teammate: epsilon-greedy chase (eps=0.3)."""
+
+    name = "epsilon greedy"
+    short = "EG"
+    eps = 0.3
+
+    def __init__(self, id, world_size, eps=0.3):
+        super().__init__(id, world_size)
+        self.eps = float(eps)
+        self._greedy = GreedyAgent(id, world_size)
+
+    def policy(self, state):
+        self._greedy._id = self._id
+        return (1.0 - self.eps) * self._greedy.policy(state) + self.eps * random_policy(self._num_actions)
+
+
+class LazyAgent(PursuitTeammate):
+    """Dev-only teammate: chases greedily when prey is within radius r, else moves randomly."""
+
+    name = "lazy"
+    short = "LZ"
+    radius = 2
+
+    def __init__(self, id, world_size, radius=2):
+        super().__init__(id, world_size)
+        self.radius = int(radius)
+        self._greedy = GreedyAgent(id, world_size)
+
+    def policy(self, state):
+        my_pos = state.agents_positions[self.id]
+        if any(in_window(my_pos, prey, state.world_size, self.radius) for prey in state.prey_positions):
+            self._greedy._id = self._id
+            return self._greedy.policy(state)
+        return random_policy(self._num_actions)
+
+
+class SweeperAgent(PursuitTeammate):
+    """Dev-only teammate: deterministic boustrophedon (snake) patrol over the grid."""
+
+    name = "sweeper"
+    short = "SW"
+
+    def policy(self, state):
+        w, h = state.world_size
+        my_pos = state.agents_positions[self.id]
+        x, y = my_pos
+        if y % 2 == 0:
+            desired = (1, 0) if x < w - 1 else (0, 1)
+        else:
+            desired = (-1, 0) if x > 0 else (0, 1)
+
+        nxt = move(my_pos, desired, (w, h))
+        if nxt not in set(state.agents_positions):
+            return policy_from_action(self._action_space.index(desired), self._num_actions)
+
+        occupied = state.occupied_cells
+        policy = np.zeros((self._num_actions,))
+        for idx, d in enumerate(self._action_space):
+            if move(my_pos, d, (w, h)) not in occupied:
+                policy[idx] = 1.0
+        total = float(policy.sum())
+        return (policy / total) if total > 0.0 else random_policy(self._num_actions)
+
+
+class _WaitingTeammateBase(PursuitTeammate):
+    """GPL (Rahman et al., ICML 2021, App. B.4.1) waiting-based Pursuit heuristic.
+
+    Chases greedily/teammate-awarely from afar, waits (uniform random move) once
+    inside `wait_radius` if no teammate is yet inside `wait_radius` of the prey,
+    and engages as soon as at least one other predator enters `wait_radius`.
+    """
+
+    _base_cls = None
+
+    def __init__(self, id, world_size, wait_radius=None):
+        super().__init__(id, world_size)
+        w, h = tuple(world_size)
+        self.wait_radius = (
+            max(1, min(w, h) // 4) if wait_radius is None else int(wait_radius)
+        )
+        self._base = self._base_cls(id, world_size)
+
+    def _should_wait(self, state):
+        w, h = state.world_size
+        agents = state.agents_positions
+        my_pos = agents[self.id]
+        closest_prey, my_d = None, None
+        for prey in state.prey_positions:
+            d = manhattan_distance(my_pos, prey, w, h)
+            if my_d is None or d < my_d:
+                closest_prey, my_d = prey, d
+        if closest_prey is None or my_d > self.wait_radius:
+            return False
+        for idx, pos in enumerate(agents):
+            if idx != self.id and manhattan_distance(pos, closest_prey, w, h) <= self.wait_radius:
+                return False
+        return True
+
+    def policy(self, state):
+        if self._should_wait(state):
+            return random_policy(self._num_actions)
+        self._base._id = self._id
+        return self._base.policy(state)
+
+
+class GreedyWaitingAgent(_WaitingTeammateBase):
+    """GPL H7 heuristic: greedy pursuit outside waiting zone, wait if alone inside."""
+
+    name = "greedy_waiting"
+    short = "H7"
+    _base_cls = GreedyAgent
+
+
+class TeammateAwareWaitingAgent(_WaitingTeammateBase):
+    """GPL H9 heuristic: teammate-aware pursuit outside waiting zone, wait if alone inside."""
+
+    name = "teammate_aware_waiting"
+    short = "H9"
+    _base_cls = TeammateAwareAgent
+
+
 TEAMMATE_CLASSES = {
     "TA": TeammateAwareAgent,
     "GR": GreedyAgent,
     "PD": ProbabilisticDestinationsAgent,
     "GP": GreedyProbabilisticAgent,
+    "H7": GreedyWaitingAgent,
+    "H9": TeammateAwareWaitingAgent,
+    "RN": RandomAgent,
+    "EG": EpsGreedyAgent,
+    "LZ": LazyAgent,
+    "SW": SweeperAgent,
 }
 
 TEAMMATE_VIEWS = ("global", "local", "local_mem")
