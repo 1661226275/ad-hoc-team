@@ -138,6 +138,7 @@ dual_latent:
   lambda_nce: 0.2
   lambda_y: 0.1
   lambda_dl: 0.5
+  dl_obs_weight: 0.0
   inf_model_frac_max: 0.45
   inf_shortcut_fix: false
   dual_beta: 0.0

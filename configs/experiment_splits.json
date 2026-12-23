@@ -669,6 +669,583 @@
         "PD+GP+GP",
         "GP+GP+GP"
       ]
+    },
+    "rl2_hom8_s0": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (AD) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s1": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (AF) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s2": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (BE) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s3": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (BG) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s4": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (CF) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s5": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (CH) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s6": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3"
+      ],
+      "eval_teams": [
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (DG) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl2_hom8_s7": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team MARL split (EH) with 8 purely homogeneous unseen MARL test teams (M:mappo_s3/c2 added as #16 farthest-point JS)"
+    },
+    "rl4_hom8_s0": {
+      "group": "rl4_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl4_hom8 split mirroring rl4_s0 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl6_hom8_s0": {
+      "group": "rl6_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl6_hom8 split mirroring rl6_s0 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl4_hom8_s1": {
+      "group": "rl4_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl4_hom8 split mirroring rl4_s1 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl6_hom8_s1": {
+      "group": "rl6_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl6_hom8 split mirroring rl6_s1 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl4_hom8_s2": {
+      "group": "rl4_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl4_hom8 split mirroring rl4_s2 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl6_hom8_s2": {
+      "group": "rl6_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl6_hom8 split mirroring rl6_s2 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl4_hom8_s3": {
+      "group": "rl4_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl4_hom8 split mirroring rl4_s3 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl6_hom8_s3": {
+      "group": "rl6_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Balanced rl6_hom8 split mirroring rl6_s3 train teams with 8 purely homogeneous unseen MARL test teams"
+    },
+    "rl2_hom8_s8": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team cross-family AE (high inJS + E + A) with 8 hom unseen"
+    },
+    "rl2_hom8_s9": {
+      "group": "rl2_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "2-team cross-family EF (high inJS + E + F) with 8 hom unseen"
+    },
+    "rl4_hom8_s4": {
+      "group": "rl4_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "4-team ACEG (A + 3 families + high inJS) with 8 hom unseen"
+    },
+    "rl4_hom8_s5": {
+      "group": "rl4_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "4-team ADEF (A + 3 families + low t2tr_minJS) with 8 hom unseen"
+    },
+    "rl6_hom8_s4": {
+      "group": "rl6_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "6-team ACDEFG (drop BH; keeps A,C,D,E,F) with 8 hom unseen"
+    },
+    "rl6_hom8_s5": {
+      "group": "rl6_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "6-team ACDEFH (drop BG; keeps A,C,D,E,F) with 8 hom unseen"
+    },
+    "rl8_hom8": {
+      "group": "rl8_hom8",
+      "env": "pursuit",
+      "train_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3"
+      ],
+      "eval_teams": [
+        "M:iql_s0/c2+M:iql_s0/c2+M:iql_s0/c2",
+        "M:iql_s1/c1+M:iql_s1/c1+M:iql_s1/c1",
+        "M:iql_s3/c3+M:iql_s3/c3+M:iql_s3/c3",
+        "M:qmix_s1/c3+M:qmix_s1/c3+M:qmix_s1/c3",
+        "M:qmix_s2/c2+M:qmix_s2/c2+M:qmix_s2/c2",
+        "M:vdn_s0/c3+M:vdn_s0/c3+M:vdn_s0/c3",
+        "M:vdn_s1/c3+M:vdn_s1/c3+M:vdn_s1/c3",
+        "M:vdn_s3/c3+M:vdn_s3/c3+M:vdn_s3/c3",
+        "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+        "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+        "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+        "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+        "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+        "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+        "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+        "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+      ],
+      "note": "Full 8-team training pool A..H (for 4 seeds) with 8 hom unseen"
     }
-  }
+  },
+  "rl_fixed_unseen_8_hom": [
+    "M:iql_s0/c1+M:iql_s0/c1+M:iql_s0/c1",
+    "M:iql_s2/c1+M:iql_s2/c1+M:iql_s2/c1",
+    "M:iql_s2/c3+M:iql_s2/c3+M:iql_s2/c3",
+    "M:mappo_s0/c2+M:mappo_s0/c2+M:mappo_s0/c2",
+    "M:mappo_s2/c1+M:mappo_s2/c1+M:mappo_s2/c1",
+    "M:mappo_s3/c2+M:mappo_s3/c2+M:mappo_s3/c2",
+    "M:qmix_s3/c3+M:qmix_s3/c3+M:qmix_s3/c3",
+    "M:vdn_s0/c2+M:vdn_s0/c2+M:vdn_s0/c2"
+  ]
 }

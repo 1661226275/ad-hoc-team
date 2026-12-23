@@ -134,7 +134,8 @@ def compute_inf_loss(s_net, behavior, batch, Z_anc, Y_bar, p_w, neg_pool,
                      infer_mode="response_expectation", L_bias=None, generator=None,
                      train_prior_t=None, neg_weights=None,
                      K_r=None, shortcut_fix=False, train_prior_model_t=None,
-                     neg_pool_real=None, neg_pool_model=None, neg_weights_model=None):
+                     neg_pool_real=None, neg_pool_model=None, neg_weights_model=None,
+                     mates_obs=None, dl_obs_weight=0.0):
     """Compute Zone-3 inference loss:
     lam_ce * L_ce (anchor classification) + lam_nce * L_id (InfoNCE) + lam_y * L_Y + lam_dl * L_DL.
 
@@ -171,7 +172,10 @@ def compute_inf_loss(s_net, behavior, batch, Z_anc, Y_bar, p_w, neg_pool,
         z_dl = z_pos.clone()
         if is_real_tid.any():
             z_dl[is_real_tid] = behavior.coupled_code(team_ids[is_real_tid], beta=dual_beta)
-        loss_dl = behavior.loss_dl(h_id, z_dl, mates, mask, weights=step_w)
+        loss_dl = behavior.loss_dl(
+            h_id, z_dl, mates, mask, weights=step_w,
+            mates_obs=mates_obs, obs_weight=dl_obs_weight,
+        )
     else:
         loss_dl = torch.zeros((), device=dev)
 

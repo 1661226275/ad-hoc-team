@@ -17,6 +17,7 @@ from algos.dual_latent.behavior_space import (
     BehaviorSpace,
     DualLatentTeamSim,
     extract_visible_actions,
+    teammates_local_obs_from_keys,
 )
 from algos.dual_latent.control import (
     DualLatentEvalActor,
@@ -183,6 +184,7 @@ class DualLatentAgent(Agent):
         self.lambda_nce = float(cfg.get("lambda_nce", 0.2))
         self.lambda_y = float(cfg.get("lambda_y", 0.1))
         self.lambda_dl = float(cfg.get("lambda_dl", 0.5))
+        self.dl_obs_weight = float(cfg.get("dl_obs_weight", 0.0))
         self.hist_real_frac = float(cfg.get("hist_real_frac", 0.35))
 
         self.out_dim = self.z_dim if self.infer_mode == "behavior_mean" else self.d_y
@@ -286,6 +288,7 @@ class DualLatentAgent(Agent):
             local_ch_gru_hidden=int(cfg.get("local_ch_gru_hidden", 32)),
             phi_dim=self.dom.phi_dim,
             feat_scale=self.dom.feat_scale,
+            dl_obs_dim=(self.spec.obs_dim if (self.dl_obs_weight > 0.0 and self.spec.env == "pursuit") else 0),
         ).to(dev)
         self.opt_dg = torch.optim.Adam(
             list(self.behavior.D_G.parameters()) + [self.behavior.Z_real],
@@ -1937,6 +1940,16 @@ class DualLatentAgent(Agent):
             z3w = self._compute_zone3_weights(
                 T, mix_probs, pool_size=max(bs * 2, 64),
             )
+            mates_obs = (
+                teammates_local_obs_from_keys(
+                    batch["keys_full"][:, :T],
+                    self.spec.world_size,
+                    self.spec.view_radius,
+                    self.dom.N,
+                )
+                if (self.dl_obs_weight > 0.0 and self.spec.env == "pursuit")
+                else None
+            )
             loss, info = compute_inf_loss(
                 self.s_net, self.behavior, batch, Z_anc, Y_bar, self.response.p_w,
                 z3w["neg_pool"], m_neg=m_neg, lam_ce=self.lambda_ce, lam_nce=self.lambda_nce,
@@ -1948,6 +1961,8 @@ class DualLatentAgent(Agent):
                 neg_pool_real=z3w["neg_pool_real"],
                 neg_pool_model=z3w["neg_pool_model"],
                 neg_weights_model=z3w["neg_weights_model"],
+                mates_obs=mates_obs,
+                dl_obs_weight=self.dl_obs_weight,
             )
             self.opt_inf.zero_grad()
             if eff_dual_beta > 0.0:

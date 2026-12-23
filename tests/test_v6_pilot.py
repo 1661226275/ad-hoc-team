@@ -498,3 +498,71 @@ def test_variable_n_eval_and_particle_refine_logging():
             assert len(r40) == 6 * 2 and len(r80) == 6 * 4
     finally:
         dl_agent_mod.calibrate_ood_threshold = orig_cal
+
+
+def test_teammates_local_obs_from_keys_parity():
+    from algos.dual_latent.behavior_space import teammates_local_obs_from_keys
+    from env.pursuit.local_obs import local_obs_from_key
+
+    rng = np.random.default_rng(7)
+    keys_np = rng.integers(0, 8, size=(2, 5, 10), dtype=np.int64)
+    out = teammates_local_obs_from_keys(torch.from_numpy(keys_np), (8, 8), 1, 3).numpy()
+    assert out.shape == (2, 5, 3, 14)
+    for b in range(2):
+        for t in range(5):
+            k_tuple = tuple(int(v) for v in keys_np[b, t])
+            for mate_idx in range(3):
+                expected = local_obs_from_key(k_tuple, (8, 8), view_radius=1, agent_id=mate_idx + 1)
+                assert np.allclose(out[b, t, mate_idx], expected, atol=1e-6)
+
+
+def test_dl_beh_only_and_dl_obs_beh_ablation_smoke():
+    from algos.dual_latent.behavior_space import BehaviorSpace
+
+    # 1. Verify obs_net + coupled Z_real gradient when obs_weight > 0 and dual_beta > 0
+    beh = BehaviorSpace(
+        num_real_teams=2, tm_feat_dim=21, id_hidden=16, z_dim=8,
+        num_teammates=3, num_actions=4, dl_obs_dim=14,
+    )
+    h_id = torch.randn(3, 4, 16)
+    mates = torch.randint(0, 4, (3, 4, 3))
+    mask = torch.ones(3, 4)
+    tids = torch.tensor([0, 1, 0])
+    z_dl = beh.coupled_code(tids, beta=0.5)
+    mates_obs = torch.randn(3, 4, 3, 14)
+    loss_act = beh.loss_dl(h_id, z_dl, mates, mask, mates_obs=mates_obs, obs_weight=0.0)
+    loss_both = beh.loss_dl(h_id, z_dl, mates, mask, mates_obs=mates_obs, obs_weight=1.0)
+    obs_only = loss_both - loss_act
+    obs_only.backward()
+    assert beh.Z_real.grad is not None and float(beh.Z_real.grad.abs().sum().item()) > 0.0
+    assert any(p.grad is not None and float(p.grad.abs().sum().item()) > 0.0 for p in beh.D_L.obs_net.parameters())
+
+    # 2. End-to-end smoke runs for dl_beh_only and dl_obs_beh
+    for overrides, expect_obs_net in [
+        (["dual_latent.infer_mode=behavior_mean", "dual_latent.imagine_metric=behavior"], False),
+        ([
+            "dual_latent.infer_mode=behavior_mean",
+            "dual_latent.imagine_metric=behavior",
+            "dual_latent.dl_obs_weight=1.0",
+            "dual_latent.dual_beta=0.5",
+        ], True),
+    ]:
+        cfg = load_config(os.path.join(ROOT, "configs", "v6_final.yaml"), [
+            "spec.max_steps=15",
+            "split_id=pilot_hc_a",
+            "total_steps=50", "eval_every=25",
+            "n_eval=1", "n_eval_final=1", "n_eval_final_ckpts=1", "eval_workers=0",
+            "dual_latent.warmup_steps=20",
+            "dual_latent.init_env_steps=2", "dual_latent.init_dg_steps=2",
+            "dual_latent.init_loc_ev_steps=2", "dual_latent.init_q_omega_steps=2",
+            "dual_latent.init_g_omega_steps=2", "dual_latent.init_inf_steps=2",
+            "dual_latent.init_ql_steps=2",
+            "dual_latent.save_model=false",
+            *overrides,
+        ])
+        spec = spec_from_config(cfg)
+        agent = DualLatentAgent(cfg["dual_latent"], spec, seed=0, device="cpu")
+        assert (agent.behavior.D_L.obs_net is not None) is expect_obs_net
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = run_experiment(agent, cfg, spec, seed=0, results_root=tmp, log=lambda *_: None)
+            assert os.path.isfile(os.path.join(out_dir, "eval.csv"))

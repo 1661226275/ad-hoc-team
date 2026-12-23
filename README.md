@@ -20,7 +20,7 @@ Experimental codebase for **Behavior–Response Dual Latent Space (`dual_latent`
 - `core/`: Continuous training loop (`runner.py`), protocol (`protocol.py`), parallel evaluation (`evaluator.py`), reference line (`reference.py`), and result writer (`results.py`)
 - `env/`: Environment registry and domains (`pursuit/`, `lbf/`, `cmu/`)
 - `configs/`: `dual_latent.yaml`, `v6_pilot.yaml`, `v6_final.yaml`, `experiment_splits.json`, `odits_h8.yaml` (hand-coded teammates), `odits_m8.yaml` / `odits_m8_fast.yaml` (MARL teammate pool), and base Pursuit configs
-- `scripts/`: `run.py` (single run), `diag_dual_latent.py` (offline & real-model trajectory diagnostics), `check_h7_h9.py`, `make_dl_jobs.py`, `make_pilot_jobs.py`, `make_phase_b_jobs.py`, & `queue_full.py` (batch job scheduling)
+- `scripts/`: `run.py` (single run), `diag_dual_latent.py` (offline & real-model trajectory diagnostics), `check_h7_h9.py`, `make_dl_jobs.py`, `make_pilot_jobs.py`, `make_phase_b_jobs.py`, `make_final_jobs.py`, & `queue_full.py` (batch job scheduling)
 - `tests/`: Unit and end-to-end tests (`tests/test_dual_latent.py`, `tests/test_poam.py`, `tests/test_v6_pilot.py`)
 
 ### Quick Start

@@ -245,13 +245,19 @@ class DualLatentTeamSim:
 class LocalBehaviorDecoder(nn.Module):
     """D_L(a_{-i} | h_id, z): factored across teammates j = 0..N-1."""
 
-    def __init__(self, id_hidden, z_dim, num_teammates, num_actions, hidden=(64, 64)):
+    def __init__(self, id_hidden, z_dim, num_teammates, num_actions, hidden=(64, 64), obs_dim=0):
         super().__init__()
         self.id_hidden = int(id_hidden)
         self.z_dim = int(z_dim)
         self.N = int(num_teammates)
         self.A = int(num_actions)
+        self.obs_dim = int(obs_dim)
         self.net = MLP([self.id_hidden + self.z_dim, *hidden, self.N * self.A])
+        self.obs_net = (
+            MLP([self.id_hidden + self.z_dim, *hidden, self.N * self.obs_dim])
+            if self.obs_dim > 0
+            else None
+        )
 
     def forward(self, h_id, z):
         """h_id [..., id_hidden], z [..., z_dim] -> logits [..., N, A]."""
@@ -260,13 +266,53 @@ class LocalBehaviorDecoder(nn.Module):
         out = self.net(x)
         return out.reshape(*lead, self.N, self.A)
 
+    def predict_obs(self, h_id, z):
+        """h_id [..., id_hidden], z [..., z_dim] -> predicted local obs [..., N, obs_dim]."""
+        if self.obs_net is None:
+            raise ValueError("LocalBehaviorDecoder.obs_net is not initialized (obs_dim=0)")
+        lead = h_id.shape[:-1]
+        x = torch.cat([h_id, z], dim=-1).reshape(-1, self.id_hidden + self.z_dim)
+        out = self.obs_net(x)
+        return out.reshape(*lead, self.N, self.obs_dim)
+
+
+def teammates_local_obs_from_keys(keys, world_size, view_radius, num_teammates):
+    """Vectorized Pursuit local observations o_{-i,t} [..., N, 2 + 3*(N+1)] from flat state keys."""
+    w, h = int(world_size[0]), int(world_size[1])
+    r = int(view_radius)
+    n = int(num_teammates)
+    n_entities = n + 2
+    k = torch.round(keys).long()
+    lead = k.shape[:-1]
+    k_xy = k.reshape(*lead, n_entities, 2)
+    ex = k_xy[..., 0]
+    ey = k_xy[..., 1]
+    obs_per_mate = []
+    for agent_id in range(1, n + 1):
+        ax = ex[..., agent_id]
+        ay = ey[..., agent_id]
+        feats = [ax.float() / float(max(1, w - 1)), ay.float() / float(max(1, h - 1))]
+        for e in range(n_entities):
+            if e == agent_id:
+                continue
+            dx = (ex[..., e] - ax) % w
+            dx = torch.where(dx > w // 2, dx - w, dx)
+            dy = (ey[..., e] - ay) % h
+            dy = torch.where(dy > h // 2, dy - h, dy)
+            vis = ((dx.abs() <= r) & (dy.abs() <= r)).float()
+            scale = float(max(1, r))
+            feats.extend([vis, vis * dx.float() / scale, vis * dy.float() / scale])
+        obs_per_mate.append(torch.stack(feats, dim=-1))
+    return torch.stack(obs_per_mate, dim=-2)
+
 
 class BehaviorSpace(nn.Module):
     """Shared behavior codebook Z_real + recurrent global decoder D_G + local decoder D_L + local event decoder."""
 
     def __init__(self, num_real_teams, tm_feat_dim, id_hidden, z_dim, num_teammates,
                  num_actions, dg_gru_hidden=64, dl_hidden=(64, 64),
-                 use_local_channel=False, local_ch_gru_hidden=32, phi_dim=8, feat_scale=0.25):
+                 use_local_channel=False, local_ch_gru_hidden=32, phi_dim=8, feat_scale=0.25,
+                 dl_obs_dim=0):
         super().__init__()
         self.K_r = int(num_real_teams)
         self.z_dim = int(z_dim)
@@ -274,7 +320,9 @@ class BehaviorSpace(nn.Module):
         self.A = int(num_actions)
         self.Z_real = nn.Parameter(torch.randn(self.K_r, self.z_dim) * 0.1)
         self.D_G = GlobalBehaviorDecoder(tm_feat_dim, self.z_dim, self.N, self.A, gru_hidden=dg_gru_hidden)
-        self.D_L = LocalBehaviorDecoder(id_hidden, self.z_dim, self.N, self.A, dl_hidden)
+        self.D_L = LocalBehaviorDecoder(
+            id_hidden, self.z_dim, self.N, self.A, dl_hidden, obs_dim=dl_obs_dim,
+        )
         self.use_local_channel = bool(use_local_channel)
         self.D_loc_ev = (
             RecTeamDecoder(
@@ -361,15 +409,21 @@ class BehaviorSpace(nn.Module):
         total = loss_full + float(lam_masked) * loss_masked
         return total, float(loss_full.item()), float(loss_masked.item())
 
-    def loss_dl(self, h_id, z_code, mates, mask, weights=None):
-        """L_DL = E_{t}[-sum_j log D_L^(j)(a_{j,t} | h_t, z)]."""
+    def loss_dl(self, h_id, z_code, mates, mask, weights=None, mates_obs=None, obs_weight=0.0):
+        """L_DL = E_{t}[-sum_j log D_L^(j)(a_{j,t} | h_t, z) + obs_weight * MSE(D_L^obs, o_{-i,t})]."""
         B, T, _ = h_id.shape
         z_exp = z_code[:, None, :].expand(B, T, self.z_dim)
         logits = self.D_L(h_id, z_exp)  # [B, T, N, A]
         ce = F.cross_entropy(logits.reshape(-1, self.A), mates.reshape(-1), reduction="none")
         ce = ce.reshape(B, T, self.N).sum(dim=-1)  # [B, T]
         w = mask if weights is None else (mask * weights)
-        return (ce * w).sum() / w.sum().clamp_min(1.0)
+        denom = w.sum().clamp_min(1.0)
+        loss = (ce * w).sum() / denom
+        if mates_obs is not None and float(obs_weight) > 0.0 and self.D_L.obs_net is not None:
+            pred_obs = self.D_L.predict_obs(h_id, z_exp)  # [B, T, N, obs_dim]
+            obs_mse = ((pred_obs - mates_obs) ** 2).mean(dim=-1).sum(dim=-1)  # [B, T]
+            loss = loss + float(obs_weight) * ((obs_mse * w).sum() / denom)
+        return loss
 
 
 _PURSUIT_MOVE_TO_ACTION = {
