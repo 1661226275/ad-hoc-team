@@ -7,7 +7,7 @@ import os
 
 COLUMNS = ["experiment", "env", "method", "seed", "condition",
            "global_step", "eval_team", "n_unseen",
-           "episode_idx", "return", "steps"]
+           "episode_idx", "return", "steps", "eval_role"]
 
 
 class ResultWriter:

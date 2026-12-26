@@ -76,18 +76,38 @@ class LikelihoodRatioNet(nn.Module):
         return (u * v).sum(dim=-1) / self.tau()
 
 
-def posterior_weights(s_net, h_id, Z_anc, p_w, bias=None, v_anc=None):
+def _softmax_with_img_cap(logits, K_r=None, post_img_max=1.0):
+    """Softmax over anchors, optionally capping total mass on indices [K_r:] at post_img_max.
+
+    Normalizes real and imagined sub-distributions directly from raw logits to prevent underflow.
+    """
+    w = torch.softmax(logits, dim=-1)
+    if K_r is not None and float(post_img_max) < 1.0 and logits.shape[-1] > int(K_r):
+        kr = int(K_r)
+        cap = max(0.0, float(post_img_max))
+        m_img = w[..., kr:].sum(dim=-1, keepdim=True)
+        over = m_img > cap
+        if over.any():
+            w_real_norm = torch.softmax(logits[..., :kr], dim=-1)
+            w_img_norm = torch.softmax(logits[..., kr:], dim=-1)
+            w_cap = torch.cat([(1.0 - cap) * w_real_norm, cap * w_img_norm], dim=-1)
+            w = torch.where(over, w_cap, w)
+    return w
+
+
+def posterior_weights(s_net, h_id, Z_anc, p_w, bias=None, v_anc=None, K_r=None, post_img_max=1.0):
     """Fast behavior-space posterior w [..., K] over anchors (with optional local-channel bias)."""
     u = s_net.embed_u(h_id)
     v_a = s_net.embed_v(Z_anc) if v_anc is None else v_anc
     s_anc = s_net.score_candidates(u, v_a, bias=bias)
     log_pw = torch.log(p_w.clamp_min(1e-12))
-    return torch.softmax(log_pw + s_anc, dim=-1)
+    return _softmax_with_img_cap(log_pw + s_anc, K_r=K_r, post_img_max=post_img_max)
 
 
 def posterior_expectation(s_net, h_id, Z_anc, Y_anc, p_w,
                           particles=None, Y_part=None, log_imp=None,
-                          kappa=0.0, infer_mode="response_expectation", v_anc=None, bias=None):
+                          kappa=0.0, infer_mode="response_expectation", v_anc=None, bias=None,
+                          K_r=None, post_img_max=1.0):
     """Compute behavior-space posterior w_t and push forward to response space expectation.
 
     Returns (y_hat [..., out_dim], sigma_diag [..., out_dim], w [..., C]).
@@ -122,7 +142,7 @@ def posterior_expectation(s_net, h_id, Z_anc, Y_anc, p_w,
         logits = log_pw + s_anc
         Y_all = Z_anc if infer_mode == "behavior_mean" else Y_anc
 
-    w = torch.softmax(logits, dim=-1)       # [..., C]
+    w = _softmax_with_img_cap(logits, K_r=K_r, post_img_max=post_img_max)       # [..., C]
     y_hat = torch.matmul(w, Y_all)          # [..., out_dim]
     diff = Y_all - y_hat.unsqueeze(-2)      # [..., C, out_dim]
     sigma_diag = (w.unsqueeze(-1) * (diff ** 2)).sum(dim=-2)

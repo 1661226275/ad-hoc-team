@@ -326,9 +326,12 @@ def resolve_split(cfg):
     tmap = dict(entry["type_map"]) if entry.get("type_map") else None
     tr = list(entry.get("train_teams", []))
     ev_raw = list(entry.get("eval_teams", []))
+    dev_raw = list(entry.get("dev_teams", []))
+    ev_all = list(dict.fromkeys(ev_raw + dev_raw))
     seen_policies = set(p for t in tr for p in parse_team_label(t, tmap))
-    ev = [(t, sum(1 for p in parse_team_label(t, tmap) if p not in seen_policies)) for t in ev_raw]
+    ev = [(t, sum(1 for p in parse_team_label(t, tmap) if p not in seen_policies)) for t in ev_all]
+    entry["_dev_teams_set"] = set(dev_raw)
     entry["_team_types_map"] = {
-        t: parse_team_label(t, tmap) for t in list(dict.fromkeys(tr + ev_raw))
+        t: parse_team_label(t, tmap) for t in list(dict.fromkeys(tr + ev_all))
     }
     return tr, ev, tmap, entry

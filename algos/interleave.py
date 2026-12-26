@@ -291,6 +291,27 @@ class RecBayesInterleave(_LabelState):
         clf = self.classifier if self.clf_classes == len(policies) else None
         return RecBayesActor(policies, clf)
 
+    def save_final(self, out_dir):
+        if not bool(self.cfg.get("save_model", False)):
+            return None
+        import os
+        import torch
+        self._ilv_store_current()
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, "model_final.pt")
+        payload = {
+            "cfg": dict(self.cfg),
+            "labels": list(self._ilv_labels),
+            "policies": [
+                {k: v.detach().cpu() for k, v in self._ilv_state[l]["net"].state_dict().items()}
+                for l in self._ilv_labels
+            ],
+            "classifier": self.classifier.state_dict() if self.classifier is not None else None,
+            "clf_classes": int(self.clf_classes),
+        }
+        torch.save(payload, path)
+        return path
+
 
 # ------------------------------------------------------------------------------------------------------------- wrap
 _MIXINS = None
@@ -300,20 +321,12 @@ _CLASSES = {}
 def _mixins():
     global _MIXINS
     if _MIXINS is None:
+        from algos.ours.agent_z import OursZAgent
         from algos.plastic_policy_local.agent import PlasticPolicyLocalAgent
         from algos.recbayes.agent import RecBayesAgent
         from algos.teamster.agent import TeamsterAgent
-        _MIXINS = [
-            (TeamsterAgent, TeamsterInterleave),
-            (PlasticPolicyLocalAgent, PlasticInterleave),
-            (RecBayesAgent, RecBayesInterleave),
-        ]
-        try:
-            from algos.ours.agent_z import OursZAgent
-        except ImportError:
-            pass
-        else:
-            _MIXINS.insert(0, (OursZAgent, OursZInterleave))
+        _MIXINS = [(OursZAgent, OursZInterleave), (TeamsterAgent, TeamsterInterleave),
+                   (PlasticPolicyLocalAgent, PlasticInterleave), (RecBayesAgent, RecBayesInterleave)]
     return _MIXINS
 
 

@@ -1,0 +1,21 @@
+# v7 configuration: merged dual-latent formal runs (100 eval checkpoints)
+# Frozen after Stage 1 (seen & dev teams only): dual_latent.lambda_dl=0.0, dual_latent.kappa=0.0
+base: v6_final.yaml
+experiment: v7_final
+split_file: configs/experiment_splits.json
+split_id: fg2_FXR_FXL
+
+total_steps: 3000000
+eval_every: 40000
+eval_schedule:
+  - [1000000, 20000]
+  - [3000000, 40000]
+eval_set: all
+n_eval: 16
+n_eval_final: 64
+n_eval_final_ckpts: 11
+eval_workers: 6
+
+dual_latent:
+  kappa: 0.0
+  lambda_dl: 0.0

@@ -19,6 +19,11 @@ from algos.dual_latent.behavior_space import (
     extract_visible_actions,
     teammates_local_obs_from_keys,
 )
+from algos.dual_latent.context_enc import (
+    ContextEncEvalActor,
+    ContextEncoder,
+    ContextResponseSpace,
+)
 from algos.dual_latent.control import (
     DualLatentEvalActor,
     DualLatentGActor,
@@ -28,6 +33,12 @@ from algos.dual_latent.control import (
     compute_nstep_lookahead_targets,
     encode_q_seq,
     q_posterior_exact,
+)
+from algos.dual_latent.d4_symmetry import (
+    D4_ORDER,
+    transform_actions,
+    transform_keys,
+    transform_z,
 )
 from algos.dual_latent.env_ensemble import make_ensemble_model
 from algos.dual_latent.inference import (
@@ -137,6 +148,7 @@ class DualLatentAgent(Agent):
         self.reward_mode = cfg.get("reward_mode", "capture")
 
         # Algorithm switches & ablation flags
+        self.context_only = bool(cfg.get("context_only", False))
         self.infer_mode = cfg.get("infer_mode", "response_expectation")
         assert self.infer_mode in ("response_expectation", "behavior_mean", "direct_regression")
         self.use_imagined = bool(cfg.get("use_imagined", True))
@@ -153,11 +165,24 @@ class DualLatentAgent(Agent):
         self.q_omega_target_mode = cfg.get("q_omega_target_mode", "mve")
         assert self.q_omega_target_mode in ("mve", "mcts_root", "hybrid")
         self.use_vg_mcts = bool(cfg.get("use_vg_mcts", True))
+        if self.context_only:
+            self.use_imagined = False
+            self.use_vg_mcts = False
+            self.shared_local_gru = False
         if not self.use_vg_mcts:
             self.q_omega_target_mode = "mve"
         self.use_s_net_slow = bool(cfg.get("use_s_net_slow", False))
         self.s_net_slow_tau = float(cfg.get("s_net_slow_tau", 0.005))
         self.inf_shortcut_fix = bool(cfg.get("inf_shortcut_fix", False))
+        self.use_real_mates = bool(cfg.get("use_real_mates", False))
+        self.dg_d4_equiv = bool(cfg.get("dg_d4_equiv", False))
+        if self.dg_d4_equiv:
+            assert spec.env == "pursuit", f"dg_d4_equiv requires Pursuit, got {spec.env}"
+            assert int(spec.world_size[0]) == int(spec.world_size[1]), (
+                f"dg_d4_equiv requires square world, got {spec.world_size}"
+            )
+        self.loc_ev_balanced_img = bool(cfg.get("loc_ev_balanced_img", False))
+        self.post_img_max = float(cfg.get("post_img_max", 1.0))
         self.single_team_mode = False
         self.dg_freeze_on_plateau = bool(cfg.get("dg_freeze_on_plateau", False))
         self.dg_freeze_mode = cfg.get("dg_freeze_mode", "full")
@@ -176,18 +201,24 @@ class DualLatentAgent(Agent):
         self.gate_reason = None
         self.dg_val_buffer = deque(maxlen=int(cfg.get("dg_val_max_episodes", 512)))
 
-        self.use_local_channel = bool(cfg.get("use_local_channel", True)) and (spec.env == "pursuit")
+        self.use_local_channel = (
+            bool(cfg.get("use_local_channel", True))
+            and (spec.env == "pursuit")
+            and (not self.context_only)
+        )
         self.dual_beta = float(cfg.get("dual_beta", 0.0))
-        self.kappa = float(cfg.get("kappa", 0.05))
+        self.kappa = 0.0 if self.context_only else float(cfg.get("kappa", 0.05))
         self.n_particles = int(cfg.get("n_particles", 16))
         self.lambda_ce = float(cfg.get("lambda_ce", 1.0))
         self.lambda_nce = float(cfg.get("lambda_nce", 0.2))
         self.lambda_y = float(cfg.get("lambda_y", 0.1))
-        self.lambda_dl = float(cfg.get("lambda_dl", 0.5))
+        self.lambda_dl = 0.0 if self.context_only else float(cfg.get("lambda_dl", 0.5))
         self.dl_obs_weight = float(cfg.get("dl_obs_weight", 0.0))
         self.hist_real_frac = float(cfg.get("hist_real_frac", 0.35))
 
-        self.out_dim = self.z_dim if self.infer_mode == "behavior_mean" else self.d_y
+        self.ctx_dim = int(cfg.get("ctx_dim", self.z_dim))
+        self.ctx_ref_size = int(cfg.get("ctx_ref_size", 64))
+        self.out_dim = self.z_dim if (self.infer_mode == "behavior_mean" and not self.context_only) else self.d_y
         self.cond_dim = self.out_dim
 
         self.geom = (
@@ -273,6 +304,52 @@ class DualLatentAgent(Agent):
         self.img_anchor_eps = []
         self.real_model_eps = [deque(maxlen=256) for _ in range(self.K_r)]
         self.prior_model_eps = deque(maxlen=512)
+
+        if self.context_only:
+            self.ctx_enc = ContextEncoder(
+                self.spec.obs_dim,
+                self.dom.num_actions,
+                hidden=int(cfg.get("ctx_hidden", self.id_hidden)),
+                ctx_dim=self.ctx_dim,
+            ).to(dev)
+            self.Q_omega = ResponseCritic(
+                self.env_model.state_feat_dim,
+                0,
+                self.ctx_dim,
+                self.dom.num_actions,
+                hidden=tuple(cfg.get("q_omega_hidden", (128, 128))),
+            ).to(dev)
+            self.opt_q_omega = torch.optim.Adam(
+                list(self.Q_omega.net.parameters()) + list(self.ctx_enc.parameters()),
+                lr=float(cfg.get("q_omega_lr", 1e-3)),
+            )
+            self.ctx_response = ContextResponseSpace(
+                self.ctx_dim,
+                self.d_y,
+                self.dom.num_actions,
+                dev,
+                svd_energy_thresh=float(cfg.get("svd_energy_thresh", 0.98)),
+                use_target=bool(cfg.get("svd_use_target", True)),
+            )
+            self.Q_L = QLocal(
+                self.spec.obs_dim,
+                self.dom.num_actions,
+                self.cond_dim,
+                hidden=self.c_hidden,
+                head_hidden=int(cfg.get("ql_head_hidden", 32)),
+                hyper_hidden=int(cfg.get("ql_hyper_hidden", 64)),
+                condition=self.q_condition,
+            ).to(dev)
+            self.Q_L_target = copy.deepcopy(self.Q_L).to(dev)
+            self.Q_L_target.eval()
+            for p in self.Q_L_target.parameters():
+                p.requires_grad_(False)
+            self.opt_ql = torch.optim.Adam(self.Q_L.parameters(), lr=float(cfg.get("ql_lr", 1e-3)))
+            self._dg_ndec = None
+            self._train_local_actor = None
+            self._active_local_actor = None
+            self._actor_refresh_step = -1
+            return
 
         # Zone 1: BehaviorSpace (Z_real, recurrent D_G, D_L, optional D_loc_ev)
         self.behavior = BehaviorSpace(
@@ -481,6 +558,21 @@ class DualLatentAgent(Agent):
     def _get_train_local_actor(self):
         refresh_every = int(self.cfg.get("actor_refresh_every", 500))
         if self._train_local_actor is None or (self.total_steps - self._actor_refresh_step) >= refresh_every:
+            if self.context_only:
+                q_om_src = self.Q_omega.target if self.ctx_response.use_target else self.Q_omega.net
+                self._train_local_actor = ContextEncEvalActor(
+                    to_cpu_copy(self.ctx_enc),
+                    to_cpu_copy(q_om_src),
+                    to_cpu_copy(self.Q_L),
+                    self.ctx_response.sf_ref,
+                    self.ctx_response.V_d,
+                    self.ctx_response.a_bar,
+                    self.ctx_response.q_scale,
+                    self.dom.num_actions,
+                    cond_dim=self.cond_dim,
+                )
+                self._actor_refresh_step = self.total_steps
+                return self._train_local_actor
             Z_exec, Y_exec, pw_exec = self._exec_anchors()
             eff_channel = None if self.single_team_mode else self._channel(cpu=True)
             eff_y_src = "zero" if self.single_team_mode else self.ql_y_source
@@ -508,6 +600,8 @@ class DualLatentAgent(Agent):
                 channel=eff_channel,
                 shared_local_gru=self.shared_local_gru,
                 order_to_idx=(self._order_to_idx if eff_y_src == "true" else None),
+                K_r=self.K_r,
+                post_img_max=self.post_img_max,
             )
             self._actor_refresh_step = self.total_steps
         return self._train_local_actor
@@ -601,6 +695,24 @@ class DualLatentAgent(Agent):
             return
 
         cfg = self.cfg
+        if self.context_only:
+            if self.total_steps % int(cfg.get("env_update_every", 40)) == 0:
+                self.last.update(self.env_model.train_steps(
+                    int(cfg.get("env_steps_per_update", 1)), int(cfg.get("env_batch", 64)),
+                ))
+            if self.total_steps % int(cfg.get("q_omega_update_every", 80)) == 0:
+                self._train_q_omega_context_steps(int(cfg.get("q_omega_steps_per_update", 1)))
+            if not self.single_team_mode:
+                svd_up_step = int(cfg.get("svd_upgrade_step", 60000))
+                if (not self.svd_upgraded) and self.total_steps >= svd_up_step and len(self.real_buffer) >= 8:
+                    self._fit_context_svd(reset_scale=True)
+                    self.svd_upgraded = True
+                elif self.total_steps % int(cfg.get("label_refresh_every", 5000)) == 0:
+                    self._refresh_context_svd()
+            if self.total_steps % int(cfg.get("ql_update_every", 80)) == 0:
+                self._train_ql_context_steps(int(cfg.get("ql_steps_per_update", 1)))
+            return
+
         if self.total_steps % int(cfg.get("env_update_every", 40)) == 0:
             self.last.update(self.env_model.train_steps(int(cfg.get("env_steps_per_update", 1)),
                                                          int(cfg.get("env_batch", 64))))
@@ -875,6 +987,22 @@ class DualLatentAgent(Agent):
             self.img_anchor_pools = ep_pools[self.K_r:]
             for _ in range(added):
                 self.img_anchor_eps.append(deque(maxlen=256))
+            if (
+                added > 0
+                and bool(cfg.get("svd_refit_on_add", True))
+                and (not self.response.basis_permanently_frozen)
+                and (self.response.S_ref is not None)
+            ):
+                Z_all = self.response.all_codes(self.behavior.Z_real)
+                pw_target = self.response.update_prior_weights(ramp=1.0)
+                self.response.fit_svd(
+                    self.Q_omega, self.behavior.D_G, self.env_model, Z_all,
+                    pw_target, self.response.S_ref, reset_scale=False,
+                    global_step=self.total_steps, freeze_basis=False,
+                )
+                self.response.svd_refits += 1
+                self._train_g_omega(int(cfg.get("g_omega_steps", 60)))
+                self._train_local_actor = None
             self.last["imagined_added"] = added
         self.response.update_prior_weights(ramp=self._img_ramp())
 
@@ -982,6 +1110,17 @@ class DualLatentAgent(Agent):
         self.imagination_start_step = self.total_steps
         self._activate_dg_freeze()
         self._calibrate_u_trunc()
+        if bool(cfg.get("ref_refresh_on_imagine", True)):
+            S_ref_new = self._sample_ref_episodes()
+            if S_ref_new is not None:
+                Z_all = self.response.all_codes(self.behavior.Z_real)
+                self.response.fit_svd(
+                    self.Q_omega, self.behavior.D_G, self.env_model, Z_all,
+                    self.response.p_w, S_ref_new, reset_scale=False,
+                    global_step=self.total_steps, freeze_basis=False,
+                )
+                self.response.svd_refits += 1
+                self._train_g_omega(int(cfg.get("g_omega_steps", 60)))
         if self.init_keys and self.response.S_ref is not None:
             init_t = torch.stack(list(self.init_keys), dim=0).to(self.device)
             ep_pools = self._all_ep_pools()
@@ -1052,9 +1191,18 @@ class DualLatentAgent(Agent):
             lengths_t = torch.as_tensor(lengths, dtype=torch.long, device=self.device)
             mask = (torch.arange(T, device=self.device)[None, :] < lengths_t[:, None]).float()
             team_ids = torch.as_tensor([e["team_id"] for e in eps], dtype=torch.long, device=self.device)
+            z_override = None
+            if self.dg_d4_equiv:
+                g = torch.randint(D4_ORDER, (B,), device=self.device, generator=self.gen)
+                sz = int(self.spec.world_size[0])
+                keys_seq = transform_keys(keys_seq, g, sz)
+                mates_seq = transform_actions(mates_seq, g)
+                z_override = transform_z(self.behavior.Z_real[team_ids], g)
             with torch.no_grad():
                 tm_feats = self.env_model.teammate_features(keys_seq)
-            loss, _, acc = self.behavior.loss_dg_seq(tm_feats, mates_seq, team_ids, mask, lambda_z=lam_z)
+            loss, _, acc = self.behavior.loss_dg_seq(
+                tm_feats, mates_seq, team_ids, mask, lambda_z=lam_z, z_override=z_override,
+            )
 
             if use_kl_ret:
                 img_pools = [
@@ -1117,19 +1265,49 @@ class DualLatentAgent(Agent):
         losses = []
         self.behavior.D_loc_ev.train()
         for _ in range(int(n_steps)):
-            eps = self._sample_episode_batch(bs, for_ql=False)
+            non_empty_img = (
+                [bkt for bkt in self.img_anchor_eps if len(bkt) > 0]
+                if (self.loc_ev_balanced_img and self.imagination_active and self.response.K_g > 0)
+                else []
+            )
+            if non_empty_img:
+                n_real_ev = bs // 2
+                n_img_ev = bs - n_real_ev
+                real_src = self.inf_real_buffer if len(self.inf_real_buffer) > 0 else self.real_buffer
+                eps = real_src.sample(n_real_ev, hist_frac=self.hist_real_frac, rng=self.rng)
+                for _ in range(n_img_ev):
+                    bkt = non_empty_img[int(self.rng.integers(len(non_empty_img)))]
+                    eps.append(bkt[int(self.rng.integers(len(bkt)))])
+            else:
+                eps = self._sample_episode_batch(bs, for_ql=False)
             if not eps:
                 continue
             b = self._collate_episodes(eps)
             B, T = b["act"].shape
             N = self.dom.N
-            with torch.no_grad():
-                ctx_m, C_m, has_m = seq_masked_inputs(self.geom, b["obs_full"], b["lengths"])
-                phi_full = self.env_model.sim.teammate_feats(
-                    b["keys_full"][:, :T].reshape(B * T, -1)
-                )[:, 1:N + 1].float().reshape(B, T, N, -1)
+            if self.dg_d4_equiv:
+                g = torch.randint(D4_ORDER, (B,), device=self.device, generator=self.gen)
+                g = torch.where(b["is_real"], g, torch.zeros_like(g))
+                sz = int(self.spec.world_size[0])
+                with torch.no_grad():
+                    keys_full_use = transform_keys(b["keys_full"], g, sz)
+                    mates_use = transform_actions(b["mates"], g)
+                    obs_full_use = self.env_model.local_obs(keys_full_use)
+                    z_codes_use = transform_z(b["z_codes"].detach(), g)
+                    ctx_m, C_m, has_m = seq_masked_inputs(self.geom, obs_full_use, b["lengths"])
+                    phi_full = self.env_model.sim.teammate_feats(
+                        keys_full_use[:, :T].reshape(B * T, -1)
+                    )[:, 1:N + 1].float().reshape(B, T, N, -1)
+            else:
+                mates_use = b["mates"]
+                z_codes_use = b["z_codes"]
+                with torch.no_grad():
+                    ctx_m, C_m, has_m = seq_masked_inputs(self.geom, b["obs_full"], b["lengths"])
+                    phi_full = self.env_model.sim.teammate_feats(
+                        b["keys_full"][:, :T].reshape(B * T, -1)
+                    )[:, 1:N + 1].float().reshape(B, T, N, -1)
             loss, _, _ = self.behavior.loss_local_channel(
-                phi_full, b["mates"], b["mask"], ctx_m, C_m, has_m, b["z_codes"], lam_masked=lam_m,
+                phi_full, mates_use, b["mask"], ctx_m, C_m, has_m, z_codes_use, lam_masked=lam_m,
             )
             self.opt_loc_ev.zero_grad()
             loss.backward()
@@ -1209,6 +1387,7 @@ class DualLatentAgent(Agent):
                 mcts_weight=float(self.cfg.get("q_omega_mcts_weight", 0.5)),
                 plan_eps=plan_eps,
                 generator=self.gen,
+                use_real_mates=self.use_real_mates,
             )
             if not math.isnan(l):
                 losses.append(l)
@@ -1232,6 +1411,18 @@ class DualLatentAgent(Agent):
 
     def _sample_ref_episodes(self):
         ref_n = int(self.cfg.get("ref_size", 512))
+        ref_mode = str(self.cfg.get("ref_sample_mode", "recent_step_balanced"))
+        if ref_mode == "recent_step_balanced":
+            team_lists = [list(self.real_buffer.by_team[k]) for k in range(self.K_r)]
+            max_eps_per_team = max(4, int(self.cfg.get("ref_max_episodes", 64)) // max(1, self.K_r))
+            S_ref, ref_raw = ResponseSpace.build_step_balanced_ref(
+                team_lists, max_steps=ref_n, max_recent_eps_per_team=max_eps_per_team,
+                num_actions=self.dom.num_actions, num_teammates=self.dom.N,
+                device=self.device, rng=self.rng,
+            )
+            if ref_raw:
+                self._ref_raw_eps = ref_raw
+            return S_ref
         selected = []
         # Interleave across teams, preferring planning + recent episodes
         by_team = [[] for _ in range(self.K_r)]
@@ -1330,7 +1521,10 @@ class DualLatentAgent(Agent):
                 )
                 q_vals = q_head(self.Q_L, uQ[:, 0], y_h)
             else:
-                w = posterior_weights(s_eval, h_id_out[:, 0], Z_exec, pw_exec, v_anc=v_anc)
+                w = posterior_weights(
+                    s_eval, h_id_out[:, 0], Z_exec, pw_exec, v_anc=v_anc,
+                    K_r=self.K_r, post_img_max=self.post_img_max,
+                )
                 q_vals = q_posterior_exact(self.Q_L, uQ[:, 0], Y_exec, w)
             a = q_vals.argmax(dim=-1)
             prev_a = F.one_hot(a[:, None], A).float()
@@ -1540,7 +1734,10 @@ class DualLatentAgent(Agent):
                 )
                 q_vals = q_head(self.Q_L, uQ[:, 0], y_h)
             else:
-                w = posterior_weights(self.s_net, h_id_out[:, 0], Z_exec, pw_exec, v_anc=v_anc_exec)
+                w = posterior_weights(
+                    self.s_net, h_id_out[:, 0], Z_exec, pw_exec, v_anc=v_anc_exec,
+                    K_r=self.K_r, post_img_max=self.post_img_max,
+                )
                 q_vals = q_posterior_exact(self.Q_L, uQ[:, 0], Y_exec, w)
 
             greedy_a = q_vals.argmax(dim=-1)
@@ -2032,6 +2229,7 @@ class DualLatentAgent(Agent):
                 reward_scale=self.reward_scale, tail_source=self.ql_tail_source,
                 real_taken_action=self.ql_real_taken_action,
                 shaping_weight=self.ql_shaping_weight, Q_omega=self.Q_omega, generator=self.gen,
+                use_real_mates=self.use_real_mates, K_r=self.K_r, post_img_max=self.post_img_max,
             )
 
             with torch.no_grad():
@@ -2091,6 +2289,9 @@ class DualLatentAgent(Agent):
             self.last["loss_ql"] = float(np.mean(losses))
 
     def _initial_build(self):
+        if self.context_only:
+            self._initial_build_context()
+            return
         cfg = self.cfg
         self.last.update(self.env_model.train_steps(
             int(cfg.get("init_env_steps", 200)), int(cfg.get("env_batch", 64))))
@@ -2116,20 +2317,446 @@ class DualLatentAgent(Agent):
             hard_update(self.s_net_slow, self.s_net)
             Z_anc = self.response.all_codes(self.behavior.Z_real)
             real_list = self.inf_real_buffer.recent_list(64) or self.real_buffer.recent_list(64)
-            self.ood_thresh = calibrate_ood_threshold(
-                self._ql_s_net(), self.behavior, real_list, Z_anc, self.response.p_w,
-                self.spec.env, self.spec.world_size, self.spec.view_radius,
-                self.dom.N, self.dom.num_actions, self.device,
-            )
+            if self.kappa > 0.0:
+                self.ood_thresh = calibrate_ood_threshold(
+                    self._ql_s_net(), self.behavior, real_list, Z_anc, self.response.p_w,
+                    self.spec.env, self.spec.world_size, self.spec.view_radius,
+                    self.dom.N, self.dom.num_actions, self.device,
+                )
         else:
             hard_update(self.s_net_slow, self.s_net)
         self._train_ql_steps(int(cfg.get("init_ql_steps", 60)))
         self.built = True
         self._train_local_actor = None
 
+    # ------------------------------------------------------------------ Context-only ablation helpers
+    def _sample_context_ref_states(self):
+        ref_n = int(self.ctx_ref_size)
+        states = []
+        pools = [list(self.real_buffer.by_team[k]) for k in range(self.K_r) if len(self.real_buffer.by_team[k]) > 0]
+        if not pools:
+            return None
+        for i in range(ref_n):
+            pool = pools[i % len(pools)]
+            ep = pool[int(self.rng.integers(len(pool)))]
+            L = len(ep["act"])
+            if L <= 0:
+                continue
+            t = int(self.rng.integers(L))
+            states.append(ep["keys"][t])
+        if not states:
+            return None
+        keys_t = torch.as_tensor(np.asarray(states, dtype=np.int64), dtype=torch.long, device=self.device)
+        with torch.no_grad():
+            return self.env_model.state_features(keys_t).detach()
+
+    @torch.no_grad()
+    def _sample_context_codes(self, max_eps=32):
+        eps = []
+        pools = [list(self.inf_real_buffer.by_team[k]) for k in range(self.K_r) if len(self.inf_real_buffer.by_team[k]) > 0]
+        if not pools:
+            pools = [list(self.real_buffer.by_team[k]) for k in range(self.K_r) if len(self.real_buffer.by_team[k]) > 0]
+        if not pools:
+            return None
+        per_k = max(2, int(max_eps) // max(1, len(pools)))
+        for pool in pools:
+            take = min(per_k, len(pool))
+            idx = self.rng.choice(len(pool), size=take, replace=False)
+            eps.extend(pool[int(i)] for i in idx)
+        if not eps:
+            return None
+        batch = self._collate_context_episodes(eps)
+        self.ctx_enc.eval()
+        c_seq, _, _ = self.ctx_enc.forward_seq(batch["obs"], batch["prev_a"])
+        valid = (batch["mask"] > 0.5).nonzero()
+        if len(valid) == 0:
+            return None
+        if len(valid) > 128:
+            perm = torch.randperm(len(valid), device=self.device, generator=self.gen)[:128]
+            valid = valid[perm]
+        return c_seq[valid[:, 0], valid[:, 1]].detach()
+
+    def _collate_context_episodes(self, eps):
+        dev = self.device
+        B = len(eps)
+        A = self.dom.num_actions
+        obs_arr, lengths = pad_sequences([e["obs"][:-1] for e in eps])
+        obs_full_arr, _ = pad_sequences([e["obs"] for e in eps])
+        act_arr, _ = pad_sequences([e["act"] for e in eps], dtype=np.int64)
+        rew_arr, _ = pad_sequences([e["rew"] for e in eps])
+        keys_full_arr, _ = pad_sequences([e["keys"] for e in eps], dtype=np.int64)
+        mates_arr, _ = pad_sequences([e["mates"] for e in eps], dtype=np.int64)
+        term_arr, _ = pad_sequences([e["term"] for e in eps])
+        T = act_arr.shape[1]
+        obs = torch.as_tensor(obs_arr, dtype=torch.float32, device=dev)
+        obs_full = torch.as_tensor(obs_full_arr, dtype=torch.float32, device=dev)
+        act = torch.as_tensor(act_arr, dtype=torch.long, device=dev)
+        rew = torch.as_tensor(rew_arr, dtype=torch.float32, device=dev)
+        keys_full = torch.as_tensor(keys_full_arr, dtype=torch.long, device=dev)
+        mates = torch.as_tensor(mates_arr, dtype=torch.long, device=dev)
+        term = torch.as_tensor(term_arr, dtype=torch.float32, device=dev)
+        lengths_t = torch.as_tensor(lengths, dtype=torch.long, device=dev)
+        prev_a_full = torch.zeros((B, T + 1, A), dtype=torch.float32, device=dev)
+        prev_a_full[:, 1:] = F.one_hot(act, A).float()
+        mask = (torch.arange(T, device=dev)[None, :] < lengths_t[:, None]).float()
+        return {
+            "obs": obs, "obs_full": obs_full, "prev_a": prev_a_full[:, :T], "prev_a_full": prev_a_full,
+            "act": act, "rew": rew, "keys_full": keys_full, "mates": mates, "term": term,
+            "lengths": lengths_t, "mask": mask,
+        }
+
+    def _fit_context_svd(self, reset_scale=True):
+        sf_ref = self._sample_context_ref_states() if (reset_scale or self.ctx_response.sf_ref is None) else None
+        C_codes = self._sample_context_codes(max_eps=32)
+        if C_codes is None or C_codes.shape[0] < 2:
+            return
+        self.ctx_response.fit_svd(self.Q_omega, C_codes, sf_ref=sf_ref,
+                                  reset_scale=reset_scale, global_step=self.total_steps)
+        self._train_local_actor = None
+
+    def _refresh_context_svd(self):
+        if self.ctx_response.sf_ref is None or self.ctx_response.V_d is None:
+            self._fit_context_svd(reset_scale=True)
+            return
+        C_codes = self._sample_context_codes(max_eps=32)
+        if C_codes is None or C_codes.shape[0] < 2:
+            return
+        refit = self.ctx_response.refresh_basis(
+            self.Q_omega, C_codes,
+            ema_alpha=float(self.cfg.get("y_ema_alpha", 0.1)),
+            energy_loss_thresh=float(self.cfg.get("svd_refit_energy_loss", 0.40)),
+            cooldown=int(self.cfg.get("svd_refit_cooldown", 50000)),
+            global_step=self.total_steps,
+            periodic_refit=bool(self.cfg.get("svd_periodic_refit", True)),
+            refit_every=int(self.cfg.get("svd_refit_every", 50000)),
+            recenter_a_bar=bool(self.cfg.get("svd_recenter_a_bar", True)),
+        )
+        if refit:
+            self._train_local_actor = None
+
+    def _train_q_omega_context_steps(self, n_steps):
+        """All-action env_model lookahead (default 1-step) with REAL trajectory teammate actions.
+        MSE loss jointly trains Q_omega.net and ContextEncoder."""
+        if len(self.real_buffer) == 0:
+            return
+        dev = self.device
+        A = self.dom.num_actions
+        ep_bs = int(self.cfg.get("q_omega_ep_batch", 16))
+        bs = int(self.cfg.get("q_omega_batch", 96))
+        n_mc = int(self.cfg.get("q_omega_mc", 4))
+        tau_ema = float(self.cfg.get("q_omega_tau", 0.02))
+        n_step = max(1, int(self.cfg.get("ctx_q_omega_nstep", self.cfg.get("ctx_nstep", 1))))
+        losses = []
+        for _ in range(int(n_steps)):
+            eps = self.real_buffer.sample(ep_bs, hist_frac=self.hist_real_frac, rng=self.rng)
+            eps = [e for e in eps if len(e["act"]) > 0]
+            if not eps:
+                continue
+            batch = self._collate_context_episodes(eps)
+            valid = (batch["mask"] > 0.5).nonzero()
+            if len(valid) == 0:
+                continue
+            if len(valid) > bs:
+                perm = torch.randperm(len(valid), device=dev, generator=self.gen)[:bs]
+                valid = valid[perm]
+            bi, ti = valid[:, 0], valid[:, 1]
+            S = len(bi)
+
+            with torch.no_grad():
+                self.ctx_enc.eval()
+                c_seq_ng, h_seq, _ = self.ctx_enc.forward_seq(batch["obs"], batch["prev_a"])
+                h_t = h_seq[bi, ti]  # [S, H]
+                keys_t = batch["keys_full"][bi, ti]
+
+                SM = S * n_mc
+                R = SM * A
+                rep = lambda x: x.repeat_interleave(n_mc * A, 0)
+                crn = lambda x: x.reshape(SM, *x.shape[2:]).repeat_interleave(A, 0)
+
+                if n_step == 1:
+                    mates_t = batch["mates"][bi, ti]  # REAL teammate actions [S, N]
+                    cur = rep(keys_t)
+                    mates_rep = rep(mates_t)
+                    h_rep = rep(h_t)[None].contiguous()
+                    a_cur = torch.arange(A, device=dev).repeat(SM)
+
+                    u_dir, order = self.env_model.draw_noise((S, n_mc), generator=self.gen)
+                    mem_e = int(torch.randint(self.env_model.E, (1,), device=dev, generator=self.gen).item())
+                    u_rep = crn(u_dir) if u_dir is not None else None
+                    ord_rep = crn(order) if order is not None else None
+
+                    nxt, r_step, tm_step, _ = self.env_model.step(
+                        cur, torch.cat([a_cur[:, None], mates_rep], dim=-1),
+                        reward_scale=self.reward_scale, reward_mode=self.reward_mode,
+                        member_idx=mem_e, u_dir=u_rep, order=ord_rep,
+                        return_disagreement=False, generator=self.gen,
+                    )
+                    o_nxt = self.env_model.local_obs(nxt)
+                    pv_nxt = F.one_hot(a_cur, A).float()
+                    c_nxt, _ = self.ctx_enc.step(o_nxt, pv_nxt, h_rep)
+                    sf_nxt = self.env_model.state_features(nxt)
+                    a_star = self.Q_omega(sf_nxt, None, c_nxt).argmax(dim=-1, keepdim=True)
+                    v_nxt = self.Q_omega.forward_target(sf_nxt, None, c_nxt).gather(-1, a_star).squeeze(-1)
+                    if self.reward_mode == "capture":
+                        v_nxt = v_nxt.clamp(0.0, 1.0)
+                    target_q = (r_step + self.gamma * (~tm_step).float() * v_nxt).reshape(S, n_mc, A).mean(dim=1)
+                else:
+                    cur = rep(keys_t)
+                    h_cur = rep(h_t)[None].contiguous()
+                    c_cur = rep(c_seq_ng[bi, ti])
+                    alive = torch.ones(R, dtype=torch.bool, device=dev)
+                    ret = torch.zeros(R, dtype=torch.float32, device=dev)
+                    disc = torch.ones(R, dtype=torch.float32, device=dev)
+                    t_max_m = batch["mates"].shape[1] - 1
+                    lengths_bi = batch["lengths"][bi]
+                    for step_j in range(n_step):
+                        t_idx = ti + step_j
+                        has_step = rep(t_idx < lengths_bi)
+                        step_active = alive & has_step
+                        if not step_active.any():
+                            break
+                        if step_j == 0:
+                            a_cur = torch.arange(A, device=dev).repeat(SM)
+                        else:
+                            sf_cur = self.env_model.state_features(cur)
+                            a_cur = self.Q_omega(sf_cur, None, c_cur).argmax(dim=-1)
+                        mates_step = rep(batch["mates"][bi, t_idx.clamp(max=t_max_m)])
+                        u_dir, order = self.env_model.draw_noise((S, n_mc), generator=self.gen)
+                        mem_e = int(torch.randint(self.env_model.E, (1,), device=dev, generator=self.gen).item())
+                        u_rep = crn(u_dir) if u_dir is not None else None
+                        ord_rep = crn(order) if order is not None else None
+                        nxt, r_step, tm_step, _ = self.env_model.step(
+                            cur, torch.cat([a_cur[:, None], mates_step], dim=-1),
+                            reward_scale=self.reward_scale, reward_mode=self.reward_mode,
+                            member_idx=mem_e, u_dir=u_rep, order=ord_rep,
+                            return_disagreement=False, generator=self.gen,
+                        )
+                        o_nxt = self.env_model.local_obs(nxt)
+                        pv_nxt = F.one_hot(a_cur, A).float()
+                        c_nxt, h_nxt = self.ctx_enc.step(o_nxt, pv_nxt, h_cur)
+                        ret = ret + torch.where(step_active, disc * r_step, torch.zeros_like(ret))
+                        cur = torch.where(step_active[:, None], nxt, cur)
+                        c_cur = torch.where(step_active[:, None], c_nxt, c_cur)
+                        h_cur = torch.where(step_active[None, :, None], h_nxt, h_cur)
+                        disc = torch.where(step_active, disc * self.gamma, disc)
+                        alive = torch.where(step_active, ~tm_step, alive)
+                    sf_boot = self.env_model.state_features(cur)
+                    a_star = self.Q_omega(sf_boot, None, c_cur).argmax(dim=-1, keepdim=True)
+                    v_boot = self.Q_omega.forward_target(sf_boot, None, c_cur).gather(-1, a_star).squeeze(-1)
+                    if self.reward_mode == "capture":
+                        v_boot = v_boot.clamp(0.0, 1.0)
+                    target_q = (ret + disc * alive.float() * v_boot).reshape(S, n_mc, A).mean(dim=1)
+
+            self.ctx_enc.train()
+            self.Q_omega.net.train()
+            c_seq, _, _ = self.ctx_enc.forward_seq(batch["obs"], batch["prev_a"])
+            c_t = c_seq[bi, ti]
+            sf_t = self.env_model.state_features(keys_t)
+            pred_q = self.Q_omega(sf_t, None, c_t)
+            loss = ((pred_q - target_q) ** 2).mean()
+            self.opt_q_omega.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(
+                list(self.Q_omega.net.parameters()) + list(self.ctx_enc.parameters()), 10.0,
+            )
+            self.opt_q_omega.step()
+            self.Q_omega.polyak_update(tau_ema)
+            losses.append(float(loss.item()))
+        if losses:
+            self.last["loss_q_omega"] = float(np.mean(losses))
+
+    def _train_ql_context_steps(self, n_steps):
+        """All-action env_model lookahead (default 1-step) for Q_L using real trajectory mates + Q_omega shaping."""
+        if len(self.local_replay) == 0 and len(self.real_buffer) == 0:
+            return
+        dev = self.device
+        A = self.dom.num_actions
+        bs = int(self.cfg.get("ql_batch", 16))
+        Smax = int(self.cfg.get("q_target_states", 256))
+        K_mc = int(self.cfg.get("q_all_samples", 4))
+        target_upd = int(self.cfg.get("ql_target_update", 200))
+        n_step = max(1, int(self.cfg.get("ctx_ql_nstep", self.cfg.get("ctx_nstep", 1))))
+        sw = float(self.ql_shaping_weight)
+        use_shaping = sw > 0.0
+        do_clamp = (self.reward_mode == "capture") and (not use_shaping)
+        sigma_y = self.ctx_response.last_sigma_y if self.ctx_response.basis_frozen else 0.05
+        pool = self.local_replay if len(self.local_replay) > 0 else list(self.real_buffer.recent)
+
+        losses = []
+        for _ in range(int(n_steps)):
+            idx = self.rng.integers(len(pool), size=bs)
+            eps = [pool[int(i)] for i in idx if len(pool[int(i)]["act"]) > 0]
+            if not eps:
+                continue
+            batch = self._collate_context_episodes(eps)
+            valid = (batch["mask"] > 0.5).nonzero()
+            if len(valid) == 0:
+                continue
+            if len(valid) > Smax:
+                perm = torch.randperm(len(valid), device=dev, generator=self.gen)[:Smax]
+                valid = valid[perm]
+            bi, ti = valid[:, 0], valid[:, 1]
+            S = len(bi)
+
+            with torch.no_grad():
+                self.ctx_enc.eval()
+                self.Q_L_target.eval()
+                self.Q_omega.eval()
+                c_seq, h_seq, _ = self.ctx_enc.forward_seq(batch["obs"], batch["prev_a"])
+                y_seq = self.ctx_response.project(self.Q_omega, c_seq)
+                uQt, _ = encode_q_seq(self.Q_L_target, batch["obs_full"], batch["prev_a_full"])
+
+                keys_t = batch["keys_full"][bi, ti]
+                h_t = h_seq[bi, ti]
+                hQ_t = uQt[bi, ti]
+                c_t = c_seq[bi, ti]
+
+                SM = S * K_mc
+                R = SM * A
+                rep = lambda x: x.repeat_interleave(K_mc * A, 0)
+                crn = lambda x: x.reshape(SM, *x.shape[2:]).repeat_interleave(A, 0)
+
+                if n_step == 1:
+                    mates_t = batch["mates"][bi, ti]
+                    cur = rep(keys_t)
+                    mates_rep = rep(mates_t)
+                    h_rep = rep(h_t)[None].contiguous()
+                    hQ_rep = rep(hQ_t)[None].contiguous()
+                    a_cur = torch.arange(A, device=dev).repeat(SM)
+
+                    u_dir, order = self.env_model.draw_noise((S, K_mc), generator=self.gen)
+                    mem_e = int(torch.randint(self.env_model.E, (1,), device=dev, generator=self.gen).item())
+                    u_rep = crn(u_dir) if u_dir is not None else None
+                    ord_rep = crn(order) if order is not None else None
+
+                    nxt, r_step, tm_step, _ = self.env_model.step(
+                        cur, torch.cat([a_cur[:, None], mates_rep], dim=-1),
+                        reward_scale=self.reward_scale, reward_mode=self.reward_mode,
+                        member_idx=mem_e, u_dir=u_rep, order=ord_rep,
+                        return_disagreement=False, generator=self.gen,
+                    )
+                    o_nxt = self.env_model.local_obs(nxt)
+                    pv_nxt = F.one_hot(a_cur, A).float()
+                    c_nxt, _ = self.ctx_enc.step(o_nxt, pv_nxt, h_rep)
+                    y_nxt = self.ctx_response.project(self.Q_omega, c_nxt)
+                    if sigma_y > 0.0:
+                        y_nxt = y_nxt + sigma_y * torch.randn(y_nxt.shape, device=dev, generator=self.gen)
+                    uQ_nxt, _ = encode_q_seq(self.Q_L_target, o_nxt[:, None], pv_nxt[:, None], hQ_rep)
+                    v_nxt = q_head(self.Q_L_target, uQ_nxt[:, 0], y_nxt).max(dim=-1).values
+                    if do_clamp:
+                        v_nxt = v_nxt.clamp(0.0, 1.0)
+
+                    if use_shaping:
+                        phi_cur = self.Q_omega.value_target(self.env_model.state_features(cur), None, rep(c_t))
+                        phi_nxt = torch.where(
+                            tm_step,
+                            torch.zeros_like(phi_cur),
+                            self.Q_omega.value_target(self.env_model.state_features(nxt), None, c_nxt),
+                        )
+                        r_eff = r_step + sw * (self.gamma * phi_nxt - phi_cur)
+                    else:
+                        r_eff = r_step
+                    targets = (r_eff + self.gamma * (~tm_step).float() * v_nxt).reshape(S, K_mc, A).mean(dim=1)
+                else:
+                    cur = rep(keys_t)
+                    h_cur = rep(h_t)[None].contiguous()
+                    hQ_cur = rep(hQ_t)[None].contiguous()
+                    c_cur = rep(c_t)
+                    y_cur = rep(y_seq[bi, ti])
+                    if sigma_y > 0.0:
+                        y_cur = y_cur + sigma_y * torch.randn(y_cur.shape, device=dev, generator=self.gen)
+                    alive = torch.ones(R, dtype=torch.bool, device=dev)
+                    ret = torch.zeros(R, dtype=torch.float32, device=dev)
+                    disc = torch.ones(R, dtype=torch.float32, device=dev)
+                    t_max_m = batch["mates"].shape[1] - 1
+                    lengths_bi = batch["lengths"][bi]
+                    for step_j in range(n_step):
+                        t_idx = ti + step_j
+                        has_step = rep(t_idx < lengths_bi)
+                        step_active = alive & has_step
+                        if not step_active.any():
+                            break
+                        if step_j == 0:
+                            a_cur = torch.arange(A, device=dev).repeat(SM)
+                        else:
+                            a_cur = q_head(self.Q_L_target, hQ_cur[0], y_cur).argmax(dim=-1)
+                        mates_step = rep(batch["mates"][bi, t_idx.clamp(max=t_max_m)])
+                        u_dir, order = self.env_model.draw_noise((S, K_mc), generator=self.gen)
+                        mem_e = int(torch.randint(self.env_model.E, (1,), device=dev, generator=self.gen).item())
+                        u_rep = crn(u_dir) if u_dir is not None else None
+                        ord_rep = crn(order) if order is not None else None
+                        nxt, r_step, tm_step, _ = self.env_model.step(
+                            cur, torch.cat([a_cur[:, None], mates_step], dim=-1),
+                            reward_scale=self.reward_scale, reward_mode=self.reward_mode,
+                            member_idx=mem_e, u_dir=u_rep, order=ord_rep,
+                            return_disagreement=False, generator=self.gen,
+                        )
+                        o_nxt = self.env_model.local_obs(nxt)
+                        pv_nxt = F.one_hot(a_cur, A).float()
+                        c_nxt, h_nxt = self.ctx_enc.step(o_nxt, pv_nxt, h_cur)
+                        y_nxt = self.ctx_response.project(self.Q_omega, c_nxt)
+                        if sigma_y > 0.0:
+                            y_nxt = y_nxt + sigma_y * torch.randn(y_nxt.shape, device=dev, generator=self.gen)
+                        _, hQ_nxt = encode_q_seq(self.Q_L_target, o_nxt[:, None], pv_nxt[:, None], hQ_cur)
+                        if use_shaping:
+                            phi_cur = self.Q_omega.value_target(self.env_model.state_features(cur), None, c_cur)
+                            phi_nxt = torch.where(
+                                tm_step,
+                                torch.zeros_like(phi_cur),
+                                self.Q_omega.value_target(self.env_model.state_features(nxt), None, c_nxt),
+                            )
+                            r_eff = r_step + sw * (self.gamma * phi_nxt - phi_cur)
+                        else:
+                            r_eff = r_step
+                        ret = ret + torch.where(step_active, disc * r_eff, torch.zeros_like(ret))
+                        cur = torch.where(step_active[:, None], nxt, cur)
+                        c_cur = torch.where(step_active[:, None], c_nxt, c_cur)
+                        h_cur = torch.where(step_active[None, :, None], h_nxt, h_cur)
+                        hQ_cur = torch.where(step_active[None, :, None], hQ_nxt, hQ_cur)
+                        y_cur = torch.where(step_active[:, None], y_nxt, y_cur)
+                        disc = torch.where(step_active, disc * self.gamma, disc)
+                        alive = torch.where(step_active, ~tm_step, alive)
+                    v_boot = q_head(self.Q_L_target, hQ_cur[0], y_cur).max(dim=-1).values
+                    if do_clamp:
+                        v_boot = v_boot.clamp(0.0, 1.0)
+                    targets = (ret + disc * alive.float() * v_boot).reshape(S, K_mc, A).mean(dim=1)
+
+                cond = y_seq.detach()
+                if sigma_y > 0.0:
+                    cond = cond + sigma_y * torch.randn(cond.shape, device=dev, generator=self.gen)
+
+            self.Q_L.train()
+            q_all, _ = self.Q_L(batch["obs"], batch["prev_a"], cond)
+            pred = q_all[bi, ti]
+            loss = ((targets - pred) ** 2).mean()
+            self.opt_ql.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.Q_L.parameters(), 10.0)
+            self.opt_ql.step()
+            self.ql_updates += 1
+            if self.ql_updates % target_upd == 0:
+                hard_update(self.Q_L_target, self.Q_L)
+            losses.append(float(loss.item()))
+        if losses:
+            self.last["loss_ql"] = float(np.mean(losses))
+
+    def _initial_build_context(self):
+        cfg = self.cfg
+        self.last.update(self.env_model.train_steps(
+            int(cfg.get("init_env_steps", 200)), int(cfg.get("env_batch", 64)),
+        ))
+        self._train_q_omega_context_steps(int(cfg.get("init_q_omega_steps", 150)))
+        if not self.single_team_mode:
+            self._fit_context_svd(reset_scale=True)
+        self._train_ql_context_steps(int(cfg.get("init_ql_steps", 60)))
+        self.built = True
+        self._train_local_actor = None
+
     # ------------------------------------------------------------------ Evaluation & Diagnostics
     def before_checkpoint(self, global_step):
         if not self.built or global_step == 0 or self.single_team_mode:
+            return
+        if self.context_only:
             return
         Z_anc = self.response.all_codes(self.behavior.Z_real)
         real_list = self.inf_real_buffer.recent_list(64) or self.real_buffer.recent_list(64)
@@ -2148,12 +2775,13 @@ class DualLatentAgent(Agent):
         else:
             self.last["tau"] = round(float(self.s_net.tau().item()), 4)
 
-        self.ood_thresh = calibrate_ood_threshold(
-            self._ql_s_net(), self.behavior, real_list, Z_anc, self.response.p_w,
-            self.spec.env, self.spec.world_size, self.spec.view_radius,
-            self.dom.N, self.dom.num_actions, self.device,
-        )
-        self.last["ood_thresh"] = round(self.ood_thresh, 3)
+        if self.kappa > 0.0:
+            self.ood_thresh = calibrate_ood_threshold(
+                self._ql_s_net(), self.behavior, real_list, Z_anc, self.response.p_w,
+                self.spec.env, self.spec.world_size, self.spec.view_radius,
+                self.dom.N, self.dom.num_actions, self.device,
+            )
+            self.last["ood_thresh"] = round(self.ood_thresh, 3)
         self._compute_inference_diagnostics(real_list[-min(len(real_list), 32):], Z_anc)
 
     @torch.no_grad()
@@ -2175,6 +2803,7 @@ class DualLatentAgent(Agent):
         y_hat, sigma_diag, w = posterior_expectation(
             s_eval, h_id, Z_anc, Y_anc, self.response.p_w,
             kappa=0.0, infer_mode=self.infer_mode, bias=L_bias,
+            K_r=self.K_r, post_img_max=self.post_img_max,
         )
         y_true = Y_anc[batch["anchor_idx"]]
         err = ((y_hat - y_true[:, None, :]) ** 2).sum(dim=-1)
@@ -2197,6 +2826,19 @@ class DualLatentAgent(Agent):
 
     def make_eval_actor(self, condition, eval_session=None):
         if condition == "L":
+            if self.context_only:
+                q_om_src = self.Q_omega.target if self.ctx_response.use_target else self.Q_omega.net
+                return ContextEncEvalActor(
+                    to_cpu_copy(self.ctx_enc),
+                    to_cpu_copy(q_om_src),
+                    to_cpu_copy(self.Q_L),
+                    self.ctx_response.sf_ref,
+                    self.ctx_response.V_d,
+                    self.ctx_response.a_bar,
+                    self.ctx_response.q_scale,
+                    self.dom.num_actions,
+                    cond_dim=self.cond_dim,
+                )
             Z_exec, Y_exec, pw_exec = self._exec_anchors()
             eff_kappa = 0.0 if self.single_team_mode else (self.kappa if self.built else 0.0)
             eff_channel = None if self.single_team_mode else self._channel(cpu=True)
@@ -2225,6 +2867,8 @@ class DualLatentAgent(Agent):
                 channel=eff_channel,
                 shared_local_gru=self.shared_local_gru,
                 order_to_idx=(self._order_to_idx if eff_y_src == "true" else None),
+                K_r=self.K_r,
+                post_img_max=self.post_img_max,
             )
 
         Z_real_np = self.behavior.Z_real.detach().cpu().numpy()
@@ -2263,8 +2907,30 @@ class DualLatentAgent(Agent):
 
     def diagnostics(self):
         pred_acc = self.env_model.predator_movement_accuracy(512)
+        if self.context_only:
+            d = {
+                "built": self.built,
+                "context_only": True,
+                "single_team_mode": self.single_team_mode,
+                "K_r": self.K_r,
+                "K_g": 0,
+                "d_eff": int(self.ctx_response.d_eff),
+                "svd_energy": round(self.ctx_response.last_svd_energy, 4),
+                "rel_residual": round(self.ctx_response.last_rel_residual, 4),
+                "svd_refits": int(self.ctx_response.svd_refits),
+                "ctx_ref_size": int(self.ctx_response.sf_ref.shape[0]) if self.ctx_response.sf_ref is not None else 0,
+                "recent_real_eps": len(self.real_buffer.recent),
+                "local_replay_eps": len(self.local_replay),
+                "eps": round(self._eps(), 3),
+                "env_move_acc": round(self.env_model.movement_accuracy(), 3),
+                "pred_move_acc": round(pred_acc, 4) if not math.isnan(pred_acc) else float("nan"),
+            }
+            d.update(self.last)
+            return d
         min_ep = int(self.cfg.get("variant_min_episodes", 64))
         mcts_ms = float(np.mean(self._plan_step_times)) if self._plan_step_times else float("nan")
+        s_ref_obj = self.response.S_ref
+        has_ref_mask = isinstance(s_ref_obj, dict) and ("mask" in s_ref_obj)
         d = {
             "built": self.built,
             "single_team_mode": self.single_team_mode,
@@ -2272,6 +2938,14 @@ class DualLatentAgent(Agent):
             "shared_local_gru": self.shared_local_gru,
             "use_vg_mcts": self.use_vg_mcts,
             "use_s_net_slow": self.use_s_net_slow,
+            "use_real_mates": self.use_real_mates,
+            "dg_d4_equiv": self.dg_d4_equiv,
+            "loc_ev_balanced_img": self.loc_ev_balanced_img,
+            "post_img_max": self.post_img_max,
+            "imagine_full_profile": bool(self.cfg.get("imagine_full_profile", True)),
+            "ref_sample_mode": str(self.cfg.get("ref_sample_mode", "recent_step_balanced")),
+            "ref_n_valid": int(s_ref_obj["mask"].sum().item()) if has_ref_mask else 0,
+            "ref_n_eps": int(s_ref_obj["mask"].shape[0]) if has_ref_mask else 0,
             "imagination_active": self.imagination_active,
             "imagine_gate_mode": self.imagine_gate_mode,
             "gate_open_step": self.gate_open_step if self.gate_open_step is not None else -1,
@@ -2320,6 +2994,35 @@ class DualLatentAgent(Agent):
             return None
         os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, "model_final.pt")
+        if self.context_only:
+            ctx_resp = {
+                "sf_ref": self.ctx_response.sf_ref.detach().cpu() if self.ctx_response.sf_ref is not None else None,
+                "V_d": self.ctx_response.V_d.detach().cpu() if self.ctx_response.V_d is not None else None,
+                "a_bar": self.ctx_response.a_bar.detach().cpu() if self.ctx_response.a_bar is not None else None,
+                "q_scale": float(self.ctx_response.q_scale),
+                "d_eff": int(self.ctx_response.d_eff),
+                "svd_refits": int(self.ctx_response.svd_refits),
+                "last_svd_energy": float(self.ctx_response.last_svd_energy),
+                "last_rel_residual": float(self.ctx_response.last_rel_residual),
+            }
+            payload = {
+                "cfg": dict(self.cfg),
+                "context_only": True,
+                "K_r": int(self.K_r),
+                "total_steps": int(self.total_steps),
+                "seed": int(self.seed),
+                "train_labels": list(self.train_labels),
+                "train_orders": {k: list(v) for k, v in self.train_orders.items()},
+                "ctx_enc": {k: v.detach().cpu() for k, v in self.ctx_enc.state_dict().items()},
+                "Q_omega": {k: v.detach().cpu() for k, v in self.Q_omega.state_dict().items()},
+                "Q_L": {k: v.detach().cpu() for k, v in self.Q_L.state_dict().items()},
+                "env_move_nets": [{k: v.detach().cpu() for k, v in m.state_dict().items()} for m in self.env_model.move_nets],
+                "env_reward_nets": [{k: v.detach().cpu() for k, v in r.state_dict().items()} for r in self.env_model.reward_nets],
+                "ctx_response": ctx_resp,
+                "sample_real_eps": self.real_buffer.recent_list(64),
+            }
+            torch.save(payload, path)
+            return path
         s_ref = None
         if self.response.S_ref is not None:
             s_ref = {k: v.detach().cpu() for k, v in self.response.S_ref.items()}

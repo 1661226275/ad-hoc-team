@@ -88,6 +88,7 @@ def compute_nstep_lookahead_targets(
     u_trunc=None, reward_mode="capture", true_cond=None,
     reward_scale=0.01, tail_source="vg", real_taken_action=False,
     shaping_weight=0.0, Q_omega=None, generator=None,
+    use_real_mates=False, K_r=None, post_img_max=1.0,
 ):
     """All-action n-step model lookahead targets with local-policy continuation, configurable tail
     ('vg' | 'ql'), optional real-trajectory taken-action n-step return, and optional potential shaping.
@@ -129,7 +130,10 @@ def compute_nstep_lookahead_targets(
             return q_head(Q_L_target, uQ_step, torch.zeros(uQ_step.shape[0], D_c, device=dev))
         if tc_step is not None:
             return q_head(Q_L_target, uQ_step, tc_step)
-        w = posterior_weights(s_net, h_id_step, Z_exec_sg, p_w_sg, bias=Lb_step, v_anc=v_anc)
+        w = posterior_weights(
+            s_net, h_id_step, Z_exec_sg, p_w_sg, bias=Lb_step, v_anc=v_anc,
+            K_r=K_r, post_img_max=post_img_max,
+        )
         if crn_fn is not None:
             uc = crn_fn(torch.rand(S_cur, int(K), int(M_cont), device=dev, generator=generator))
             eps_n = (
@@ -165,6 +169,13 @@ def compute_nstep_lookahead_targets(
         hQ = rep(uQt[sb, st])[None].contiguous()
         Lb = rep(local_channel_L[sb, st]) if local_channel_L is not None else None
         tc_rep = rep(true_cond[sb].detach()) if true_cond is not None else None
+        if use_real_mates:
+            is_real_b = batch["is_real"] if "is_real" in batch else (batch["team_ids"] >= 0)
+            is_real_0 = rep(is_real_b[sb].bool())
+            mates_real_0 = rep(batch["mates"][sb, st])
+        else:
+            is_real_0 = None
+            mates_real_0 = None
 
         phi_cur = (
             Q_omega.value_target(env_model.state_features(cur), s_dg.reshape(R, -1), z_ep)
@@ -210,7 +221,14 @@ def compute_nstep_lookahead_targets(
             ord_rep = crn(order) if order is not None else None
 
             tm_f = env_model.teammate_features(cur)
-            mates, _ = D_G.sample_from_state(tm_f, s_dg, z_ep, u=um, generator=generator)
+            if use_real_mates and j == 0:
+                if is_real_0.all():
+                    mates = mates_real_0
+                else:
+                    mates_dg, _ = D_G.sample_from_state(tm_f, s_dg, z_ep, u=um, generator=generator)
+                    mates = torch.where(is_real_0[:, None], mates_real_0, mates_dg)
+            else:
+                mates, _ = D_G.sample_from_state(tm_f, s_dg, z_ep, u=um, generator=generator)
             s_dg = D_G.advance_step(tm_f, F.one_hot(mates, A).float(), z_ep, s_dg)
             nxt, r_step, tm_step, u_step = env_model.step(
                 cur, torch.cat([a_prev[:, None], mates], dim=-1),
@@ -337,7 +355,7 @@ class DualLatentEvalActor(EvalActor):
                  ood_thresh, kappa, n_particles, infer_mode, ql_y_source,
                  env_name, world_size, view_radius, num_teammates, num_actions,
                  particle_steps=5, particle_lr=0.1, channel=None, shared_local_gru=False,
-                 order_to_idx=None):
+                 order_to_idx=None, K_r=None, post_img_max=1.0):
         self.s_net = s_net
         self.D_L = D_L
         self.g_omega = g_omega
@@ -361,6 +379,8 @@ class DualLatentEvalActor(EvalActor):
         self.channel = channel
         self.shared_local_gru = bool(shared_local_gru)
         self.order_to_idx = dict(order_to_idx) if order_to_idx else {}
+        self.K_r = K_r
+        self.post_img_max = float(post_img_max)
         self._oracle_idx = None
         self.refine_count = 0
         self.ood_checks = 0
@@ -461,6 +481,7 @@ class DualLatentEvalActor(EvalActor):
                 self.s_net, h_id_vec, self.Z_anc, self.Y_anc, self.p_w,
                 particles=self.P, Y_part=self.Y_part, log_imp=self.log_imp,
                 kappa=self.kappa, infer_mode=self.infer_mode, v_anc=self.v_anc, bias=self.L,
+                K_r=self.K_r, post_img_max=self.post_img_max,
             )
 
         self.steps_since_refine += 1
@@ -478,6 +499,7 @@ class DualLatentEvalActor(EvalActor):
                             self.s_net, h_id_vec, self.Z_anc, self.Y_anc, self.p_w,
                             particles=self.P, Y_part=self.Y_part, log_imp=self.log_imp,
                             kappa=self.kappa, infer_mode=self.infer_mode, v_anc=self.v_anc, bias=self.L,
+                            K_r=self.K_r, post_img_max=self.post_img_max,
                         )
 
         with torch.no_grad():

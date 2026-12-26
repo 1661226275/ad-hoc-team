@@ -43,7 +43,12 @@ def _make_ep(T=6, w=8, tid=0, anchor_idx=0, is_real=True, z_code=None, seed=0, o
 
 
 def test_dev_and_formal_handcoded_teammates():
-    assert set(TEAMMATE_CLASSES.keys()) == {"TA", "GR", "PD", "GP", "H7", "H9", "RN", "EG", "LZ", "SW"}
+    expected = {
+        "TA", "GR", "PD", "GP", "H7", "H9", "RN", "EG", "LZ", "SW",
+        "FXR", "FXL", "FXD", "FXU", "FYR", "FYL", "FYU",
+        "FMR", "FML", "FMD", "FMU", "NGR", "NGL",
+    }
+    assert set(TEAMMATE_CLASSES.keys()) == expected
     ws = (8, 8)
     state_far = PursuitState(((0, 0), (1, 1), (2, 2), (3, 3)), ((4, 4),), ws)
     state_near = PursuitState(((0, 0), (5, 5), (2, 2), (3, 3)), ((6, 6),), ws)

@@ -24,6 +24,8 @@ Teammate view (design doc 3, section 1.0, 2026-12-08), switch `spec.teammate_vie
              observe(state, action) commits the step (the action taken; this rule does not use it, a recurrent
              learned teammate does, env/pursuit/teammates/learned.py).
 """
+from collections import deque
+import itertools
 import math
 
 import numpy as np
@@ -483,6 +485,261 @@ class TeammateAwareWaitingAgent(_WaitingTeammateBase):
     _base_cls = TeammateAwareAgent
 
 
+_TORUS_PREY_BFS_CACHE = {}
+
+
+def _torus_prey_bfs(world_size):
+    """Cached shortest-path distance tables on a w x h torus treating ONLY prey at (0, 0) as obstacle.
+
+    Returns a tuple of 4 2D int lists (ordered as agent_directions(): R, L, D, U), where
+    table[d_idx][dx][dy] is the shortest path length from relative cell (dx, dy) to neighbor d_idx
+    of (0, 0). Cell (0, 0) itself has distance 10**9.
+    """
+    ws = (int(world_size[0]), int(world_size[1]))
+    hit = _TORUS_PREY_BFS_CACHE.get(ws)
+    if hit is not None:
+        return hit
+    w, h = ws
+    inf = 10 ** 9
+    dirs = agent_directions()
+    tables = []
+    for dx0, dy0 in dirs:
+        dist = [[inf] * h for _ in range(w)]
+        sx, sy = dx0 % w, dy0 % h
+        dist[sx][sy] = 0
+        q = deque([(sx, sy)])
+        while q:
+            x, y = q.popleft()
+            nd = dist[x][y] + 1
+            for mx, my in dirs:
+                nx, ny = (x + mx) % w, (y + my) % h
+                if nx == 0 and ny == 0:
+                    continue
+                if nd < dist[nx][ny]:
+                    dist[nx][ny] = nd
+                    q.append((nx, ny))
+        tables.append(dist)
+    hit = tuple(tables)
+    _TORUS_PREY_BFS_CACHE[ws] = hit
+    return hit
+
+
+class FixedGapAgent(PursuitTeammate):
+    """Diagnostic fixed-gap rule: three teammates surround prey leaving `gap_dir_idx` open.
+
+    Direction index order matches agent_directions(): 0=RIGHT, 1=LEFT, 2=DOWN, 3=UP.
+    Sorting key matches the reference C implementation exactly:
+        w * ((y - y_p) % h) + ((x - x_p) % w)   ascending
+    Tie-breaking takes the FIRST minimum-total-distance permutation in itertools.permutations order.
+    """
+
+    gap_dir_idx = 0
+    check_order = (0, 1, 2, 3)
+
+    def _mate_ids(self, agents):
+        if len(agents) >= 4 and self.id in (1, 2, 3):
+            return [1, 2, 3]
+        if self.id != 0:
+            return [i for i in range(len(agents)) if i != 0]
+        return [i for i in range(min(3, len(agents)))]
+
+    def _assigned_target(self, state):
+        w, h = state.world_size
+        prey = state.prey_positions[0]
+        px, py = prey
+        agents = state.agents_positions
+
+        target_dirs = [d for d in range(4) if d != self.gap_dir_idx]
+        bfs = _torus_prey_bfs((w, h))
+
+        mate_ids = self._mate_ids(agents)
+        sorted_mates = sorted(
+            ((mid, agents[mid]) for mid in mate_ids),
+            key=lambda item: (w * ((item[1][1] - py) % h) + ((item[1][0] - px) % w), item[0]),
+        )
+        n_m = len(sorted_mates)
+        costs = [
+            [bfs[target_dirs[j]][(pos[0] - px) % w][(pos[1] - py) % h] for j in range(len(target_dirs))]
+            for _, pos in sorted_mates
+        ]
+
+        best_cost = None
+        best_perm = None
+        for perm in itertools.permutations(range(len(target_dirs)), n_m):
+            tot = 0
+            for i in range(n_m):
+                tot += costs[i][perm[i]]
+            if best_cost is None or tot < best_cost:
+                best_cost = tot
+                best_perm = perm
+
+        my_rank = next(i for i, (mid, _) in enumerate(sorted_mates) if mid == self.id)
+        t_dir = target_dirs[best_perm[my_rank]]
+        t_cell = move(prey, self._action_space[t_dir], (w, h))
+        return t_dir, t_cell, bfs
+
+    def policy(self, state):
+        w, h = state.world_size
+        prey = state.prey_positions[0]
+        px, py = prey
+        my_pos = state.agents_positions[self.id]
+
+        t_dir, t_cell, bfs = self._assigned_target(state)
+
+        if my_pos == t_cell:
+            act = tuple(direction(my_pos, prey, w, h))
+            return policy_from_action(self._action_space.index(act), self._num_actions)
+
+        cur_d = bfs[t_dir][(my_pos[0] - px) % w][(my_pos[1] - py) % h]
+        occupied = state.occupied_cells
+        for a in self.check_order:
+            nxt = move(my_pos, self._action_space[a], (w, h))
+            if nxt not in occupied and bfs[t_dir][(nxt[0] - px) % w][(nxt[1] - py) % h] < cur_d:
+                return policy_from_action(a, self._num_actions)
+        return random_policy(self._num_actions)
+
+
+class FixedGapUniformAgent(FixedGapAgent):
+    """Dev-only same-gap, different-path rule (pure behavior shift vs FX*/FY*):
+    uses the exact same torus BFS assignment as FixedGapAgent, then chooses
+    uniformly at random among all unblocked BFS-shortest-path moves.
+    """
+
+    def policy(self, state):
+        w, h = state.world_size
+        prey = state.prey_positions[0]
+        px, py = prey
+        my_pos = state.agents_positions[self.id]
+
+        t_dir, t_cell, bfs = self._assigned_target(state)
+
+        if my_pos == t_cell:
+            act = tuple(direction(my_pos, prey, w, h))
+            return policy_from_action(self._action_space.index(act), self._num_actions)
+
+        cur_d = bfs[t_dir][(my_pos[0] - px) % w][(my_pos[1] - py) % h]
+        occupied = state.occupied_cells
+        good = [
+            a for a in range(self._num_actions)
+            if (nxt := move(my_pos, self._action_space[a], (w, h))) not in occupied
+            and bfs[t_dir][(nxt[0] - px) % w][(nxt[1] - py) % h] < cur_d
+        ]
+        if not good:
+            return random_policy(self._num_actions)
+        p = np.zeros((self._num_actions,))
+        prob = 1.0 / len(good)
+        for a in good:
+            p[a] = prob
+        return p
+
+
+class FixedGapFMRAgent(FixedGapUniformAgent):
+    name = "fixed gap FMR (dev same-gap uniform)"
+    short = "FMR"
+    gap_dir_idx = 0
+
+
+class FixedGapFMLAgent(FixedGapUniformAgent):
+    name = "fixed gap FML (dev same-gap uniform)"
+    short = "FML"
+    gap_dir_idx = 1
+
+
+class FixedGapFMDAgent(FixedGapUniformAgent):
+    name = "fixed gap FMD (dev same-gap uniform)"
+    short = "FMD"
+    gap_dir_idx = 2
+
+
+class FixedGapFMUAgent(FixedGapUniformAgent):
+    name = "fixed gap FMU (dev same-gap uniform)"
+    short = "FMU"
+    gap_dir_idx = 3
+
+
+class FixedGapFXRAgent(FixedGapAgent):
+    name = "fixed gap FXR"
+    short = "FXR"
+    gap_dir_idx = 0
+    check_order = (0, 1, 2, 3)
+
+
+class FixedGapFXLAgent(FixedGapAgent):
+    name = "fixed gap FXL"
+    short = "FXL"
+    gap_dir_idx = 1
+    check_order = (0, 1, 2, 3)
+
+
+class FixedGapFXDAgent(FixedGapAgent):
+    name = "fixed gap FXD"
+    short = "FXD"
+    gap_dir_idx = 2
+    check_order = (0, 1, 2, 3)
+
+
+class FixedGapFXUAgent(FixedGapAgent):
+    name = "fixed gap FXU"
+    short = "FXU"
+    gap_dir_idx = 3
+    check_order = (0, 1, 2, 3)
+
+
+class FixedGapFYRAgent(FixedGapAgent):
+    name = "fixed gap FYR"
+    short = "FYR"
+    gap_dir_idx = 0
+    check_order = (2, 3, 0, 1)
+
+
+class FixedGapFYLAgent(FixedGapAgent):
+    name = "fixed gap FYL"
+    short = "FYL"
+    gap_dir_idx = 1
+    check_order = (2, 3, 0, 1)
+
+
+class FixedGapFYUAgent(FixedGapAgent):
+    name = "fixed gap FYU"
+    short = "FYU"
+    gap_dir_idx = 3
+    check_order = (2, 3, 0, 1)
+
+
+class _NearGapAgent(PursuitTeammate):
+    """Motivation-only teammate: GR when own Manhattan distance to prey > 2, else FixedGap (3-teammate joint assign)."""
+
+    _fg_cls = None
+    switch_dist = 2
+
+    def __init__(self, id, world_size):
+        super().__init__(id, world_size)
+        self._greedy = GreedyAgent(id, world_size)
+        self._fg = self._fg_cls(id, world_size)
+
+    def policy(self, state):
+        w, h = state.world_size
+        my_pos = state.agents_positions[self.id]
+        prey = state.prey_positions[0]
+        if manhattan_distance(my_pos, prey, w, h) > self.switch_dist:
+            self._greedy._id = self._id
+            return self._greedy.policy(state)
+        self._fg._id = self._id
+        return self._fg.policy(state)
+
+
+class NearGapRAgent(_NearGapAgent):
+    name = "near gap NGR (motivation only)"
+    short = "NGR"
+    _fg_cls = FixedGapFXRAgent
+
+
+class NearGapLAgent(_NearGapAgent):
+    name = "near gap NGL (motivation only)"
+    short = "NGL"
+    _fg_cls = FixedGapFXLAgent
+
+
 TEAMMATE_CLASSES = {
     "TA": TeammateAwareAgent,
     "GR": GreedyAgent,
@@ -494,6 +751,19 @@ TEAMMATE_CLASSES = {
     "EG": EpsGreedyAgent,
     "LZ": LazyAgent,
     "SW": SweeperAgent,
+    "FXR": FixedGapFXRAgent,
+    "FXL": FixedGapFXLAgent,
+    "FXD": FixedGapFXDAgent,
+    "FXU": FixedGapFXUAgent,
+    "FYR": FixedGapFYRAgent,
+    "FYL": FixedGapFYLAgent,
+    "FYU": FixedGapFYUAgent,
+    "FMR": FixedGapFMRAgent,
+    "FML": FixedGapFMLAgent,
+    "FMD": FixedGapFMDAgent,
+    "FMU": FixedGapFMUAgent,
+    "NGR": NearGapRAgent,
+    "NGL": NearGapLAgent,
 }
 
 TEAMMATE_VIEWS = ("global", "local", "local_mem")

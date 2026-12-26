@@ -361,10 +361,11 @@ class BehaviorSpace(nn.Module):
             return z
         return b * z + (1.0 - b) * z.detach()
 
-    def loss_dg_seq(self, tm_feats, mates, team_ids, mask, lambda_z=1e-3, anchor_z=None, anchor_weight=0.0):
+    def loss_dg_seq(self, tm_feats, mates, team_ids, mask, lambda_z=1e-3, anchor_z=None, anchor_weight=0.0,
+                    z_override=None):
         """Sequence auto-decoder loss for recurrent D_G (timing: s_t before step t, mates_t fed to advance s_{t+1})."""
         B, T, _, _ = tm_feats.shape
-        z = self.Z_real[team_ids]
+        z = self.Z_real[team_ids] if z_override is None else z_override
         mates_oh = F.one_hot(mates, self.A).float()
         logits, _, _ = self.D_G.forward_seq(tm_feats, mates_oh, z)  # [B, T, N, A]
         ce = F.cross_entropy(logits.reshape(-1, self.A), mates.reshape(-1), reduction="none")

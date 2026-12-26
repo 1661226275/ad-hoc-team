@@ -60,6 +60,11 @@ class Agent:
         """Called at the start of every training episode when a training team is sampled."""
         self.set_label(label)
 
+    def episode_teammates(self):
+        """Optional: return a sequence of N instantiated teammate objects for the next training
+        episode, or None to sample a real training team as usual."""
+        return None
+
     def begin_session(self, session_idx):
         pass
 

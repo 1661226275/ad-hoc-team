@@ -20,7 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-METHODS = ("dual_latent", "ours", "ours_z", "teamster", "plastic_policy", "odits", "poam", "recbayes", "reference",
+METHODS = ("dual_latent", "ours", "ours_z", "teamster", "plastic_policy", "odits", "poam", "recbayes",
+           "gamma", "talents", "reference",
            "learns_team", "learns_env", "plastic_model")
 # auxiliary baselines of TEAMSTER (restructure 2026-11-30): the TEAMSTER agent with true environment / team models
 TEAMSTER_VARIANTS = {"learns_team": ("true", "learned"), "learns_env": ("learned", "true"),
@@ -109,6 +110,12 @@ def make_agent(method, cfg, spec, seed, device):
     if method == "recbayes":
         from algos.recbayes.agent import RecBayesAgent
         return RecBayesAgent(cfg["recbayes"], spec, seed, device)
+    if method == "gamma":
+        from algos.gamma.agent import GammaAgent
+        return GammaAgent(cfg["gamma"], spec, seed, device)
+    if method == "talents":
+        from algos.talents.agent import TalentsAgent
+        return TalentsAgent(cfg["talents"], spec, seed, device)
     raise ValueError(method)
 
 

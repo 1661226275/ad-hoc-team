@@ -96,6 +96,10 @@ class Queue:
         for j in self.jobs:
             if j.get("results"):
                 j["results"] = str(Path(j["results"]).resolve())
+            if any(s.startswith("split_id=") for s in j.get("sets", [])):
+                assert f"experiment={j['experiment']}" in j["sets"], (
+                    f"Job {j['id']} sets must include experiment={j['experiment']} to match out_dir()"
+                )
         self.gates = []
         for item in args.gpu_gate:
             gs, path = item.split("=", 1)
@@ -300,11 +304,13 @@ class Queue:
                 return None
             if not job["gpu_needed"]:
                 return job, None
-            if not per_gpu:
+            allowed = job.get("allowed_gpus")
+            cand_gpus = {g: c for g, c in per_gpu.items() if allowed is None or g in allowed}
+            if not cand_gpus:
                 continue
-            gpu = min(per_gpu, key=lambda g: (per_gpu[g], self.args.gpus.index(g)))
-            if per_gpu[gpu] >= self.args.per_gpu:
-                continue                         # GPUs full: a later CPU job may still start
+            gpu = min(cand_gpus, key=lambda g: (cand_gpus[g], self.args.gpus.index(g)))
+            if cand_gpus[gpu] >= self.args.per_gpu:
+                continue                         # GPUs full: a later job may still start
             return job, gpu
         return None
 
@@ -373,7 +379,7 @@ def main():
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3])
     ap.add_argument("--gpus", type=int, nargs="+", default=[2, 5, 6, 7, 8])
     ap.add_argument("--per-gpu", type=int, default=2)
-    ap.add_argument("--cpu-budget", type=int, default=80)
+    ap.add_argument("--cpu-budget", type=int, default=140)
     ap.add_argument("--retries", type=int, default=1)
     ap.add_argument("--retry-failed", action="store_true", help="put failed jobs back in the queue")
     ap.add_argument("--ours-exp2", action="store_true", help="also run Ours on exp2 separately")

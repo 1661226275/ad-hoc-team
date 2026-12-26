@@ -13,6 +13,9 @@ index, so each session is one class. During a session the class's best response 
 recurrent PPO; at every checkpoint the classifier is retrained from scratch on all trajectories
 collected so far. PPO hyper-parameters are common defaults (the paper's file is not public).
 """
+from collections import deque
+import os
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -65,6 +68,7 @@ class Classifier(nn.Module):
 
 class RecBayesActor(EvalActor):
     condition = "L"
+    episode_independent = True
 
     def __init__(self, policies, classifier):
         self.policies, self.classifier = policies, classifier
@@ -108,6 +112,9 @@ class RecBayesAgent(Agent):
         self.trajectories = []             # per class: list of {"obs", "act"} episodes
         self.classifier = None             # CPU, over the classes present when it was trained
         self.clf_classes = 0
+        self._clf_net = None
+        self._clf_opt = None
+        self._clf_n_classes = 0
         self.session = -1
         self.last = {}
 
@@ -119,7 +126,8 @@ class RecBayesAgent(Agent):
         self.net = ActorCritic(self.spec.obs_dim, cfg["hidden"], cfg["mlp_hidden"],
                                self.spec.num_actions).to(self.device)
         self.opt = torch.optim.Adam(self.net.parameters(), lr=cfg["lr"])
-        self.trajectories.append([])
+        max_traj = int(cfg.get("max_trajectories_per_class", 0))
+        self.trajectories.append(deque(maxlen=max_traj) if max_traj > 0 else [])
         self.segments = []
         self.rollout_len = 0
         self._new_segment(None)
@@ -245,10 +253,20 @@ class RecBayesAgent(Agent):
             self.classifier, self.clf_classes = None, len(classes)
             return
         cfg, dev = self.cfg, self.device
-        clf = Classifier(self.spec.obs_dim, len(classes), cfg["hidden"], cfg["mlp_hidden"],
-                         self.spec.num_actions).to(dev)
-        opt = torch.optim.Adam(clf.parameters(), lr=cfg["clf_lr"])
-        for _ in range(cfg["clf_steps"]):
+        warm = bool(cfg.get("clf_warm_start", False))
+        if warm and self._clf_net is not None and self._clf_n_classes == len(classes):
+            clf = self._clf_net
+            opt = self._clf_opt
+            n_steps = int(cfg.get("clf_update_steps", 80))
+        else:
+            clf = Classifier(self.spec.obs_dim, len(classes), cfg["hidden"], cfg["mlp_hidden"],
+                             self.spec.num_actions).to(dev)
+            opt = torch.optim.Adam(clf.parameters(), lr=cfg["clf_lr"])
+            n_steps = int(cfg["clf_steps"])
+            if warm:
+                self._clf_net, self._clf_opt, self._clf_n_classes = clf, opt, len(classes)
+        clf.train()
+        for _ in range(n_steps):
             ks = self.rng.integers(len(classes), size=cfg["clf_batch"])         # class-balanced batches
             eps = [self.trajectories[classes[k]][int(self.rng.integers(len(self.trajectories[classes[k]])))]
                    for k in ks]
@@ -279,7 +297,13 @@ class RecBayesAgent(Agent):
         cpu_state = torch.get_rng_state()
         cuda_state = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
         last = dict(self.last)
-        self.before_checkpoint(pct)
+        saved_clf = (self._clf_net, self._clf_opt, self._clf_n_classes)
+        self._clf_net = self._clf_opt = None
+        self._clf_n_classes = 0
+        try:
+            self.before_checkpoint(pct)
+        finally:
+            self._clf_net, self._clf_opt, self._clf_n_classes = saved_clf
         self.rng.bit_generator.state = rng_state
         torch.set_rng_state(cpu_state)
         if cuda_state is not None:
@@ -294,6 +318,23 @@ class RecBayesAgent(Agent):
             policies.append(to_cpu_copy(self.net))          # best response being trained in this session
         clf = self.classifier if self.clf_classes == len(policies) else None
         return RecBayesActor(policies, clf)
+
+    def save_final(self, out_dir):
+        if not bool(self.cfg.get("save_model", False)):
+            return None
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, "model_final.pt")
+        policies = list(self.policies)
+        if not self.session_done and (len(policies) == 0 or (self.session >= 0 and self.trajectories[self.session])):
+            policies.append(to_cpu_copy(self.net))
+        payload = {
+            "cfg": dict(self.cfg),
+            "policies": [p.state_dict() for p in policies],
+            "classifier": self.classifier.state_dict() if self.classifier is not None else None,
+            "clf_classes": int(self.clf_classes),
+        }
+        torch.save(payload, path)
+        return path
 
     def diagnostics(self):
         d = {"classes": len(self.policies), "trajectories": [len(t) for t in self.trajectories]}

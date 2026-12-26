@@ -54,6 +54,31 @@ def load_agent_from_ckpt(ckpt_path, meta_path=None, spec=None, device="cpu"):
     if train_labels:
         agent.begin_training(train_labels, train_orders)
 
+    if ckpt.get("context_only", False):
+        agent.ctx_enc.load_state_dict(ckpt["ctx_enc"])
+        agent.Q_omega.load_state_dict(ckpt["Q_omega"])
+        agent.Q_L.load_state_dict(ckpt["Q_L"])
+        agent.Q_L_target.load_state_dict(agent.Q_L.state_dict())
+        for m, sd in zip(agent.env_model.move_nets, ckpt.get("env_move_nets", [])):
+            m.load_state_dict(sd)
+        for r, sd in zip(agent.env_model.reward_nets, ckpt.get("env_reward_nets", [])):
+            r.load_state_dict(sd)
+        cr = ckpt.get("ctx_response", {})
+        agent.ctx_response.sf_ref = cr["sf_ref"].to(device) if cr.get("sf_ref") is not None else None
+        agent.ctx_response.V_d = cr["V_d"].to(device) if cr.get("V_d") is not None else None
+        agent.ctx_response.a_bar = cr["a_bar"].to(device) if cr.get("a_bar") is not None else None
+        agent.ctx_response.q_scale = float(cr.get("q_scale", 1.0))
+        agent.ctx_response.d_eff = int(cr.get("d_eff", 0))
+        agent.ctx_response.svd_refits = int(cr.get("svd_refits", 0))
+        agent.ctx_response.last_svd_energy = float(cr.get("last_svd_energy", 1.0))
+        agent.ctx_response.last_rel_residual = float(cr.get("last_rel_residual", 0.0))
+        agent.ctx_response.basis_frozen = agent.ctx_response.V_d is not None
+        agent.total_steps = int(ckpt.get("total_steps", 0))
+        agent.built = True
+        for ep in ckpt.get("sample_real_eps", []):
+            agent.real_buffer.add(ep, agent.rng)
+        return agent, cfg_full, spec, meta
+
     agent.behavior.load_state_dict(ckpt["behavior"])
     agent.V_G.vg.load_state_dict(ckpt["V_G"])
     if "V_G_target" in ckpt:
@@ -894,7 +919,7 @@ def imagination_coverage_diagnostic(agent, cfg_full, spec, seed, n_eval=8, autod
                             by_step_norm[t_p].append(ev / y_norm_sq)
                             by_step_imass[t_p].append(float(imass[b_i, t_p].item()))
 
-                is_homo = len(set(team_str)) == 1
+                is_homo = len(set(t_types)) == 1
                 per_team[team_str] = {
                     "homo": is_homo,
                     "ret": round(float(np.mean(rets)), 2),
@@ -1162,6 +1187,125 @@ def real_model_traj_inference_diagnostic(agent, n_episodes=16, max_t=40):
         "img_mass_end": round(float(np.mean(all_img_mass)), 4) if all_img_mass else None,
         "per_anchor": per_anchor,
     }
+
+
+def gap_posterior_concentration(agent, cfg_full, spec, seed, n_eval=16, max_t=40, meta=None):
+    """Measure per-step posterior mass on same-gap training anchors for gap-seen teams (FYR/FYL/FYU, dev FXU)."""
+    ev_list, types_of = _diag_eval_context(cfg_full, spec, seed, meta=meta)
+    tr_labels = list(agent.train_labels)
+    if not tr_labels:
+        raise RuntimeError("Agent has no train_labels.")
+
+    def _gap_of(pol):
+        if pol in ("FXR", "FYR"):
+            return "R"
+        if pol in ("FXL", "FYL"):
+            return "L"
+        if pol in ("FXU", "FYU"):
+            return "U"
+        if pol == "FXD":
+            return "D"
+        return None
+
+    tr_gaps = {}
+    for k, lbl in enumerate(tr_labels):
+        tt = types_of(lbl)
+        if len(set(tt)) == 1:
+            g = _gap_of(tt[0])
+            if g is not None:
+                tr_gaps.setdefault(g, []).append(k)
+
+    targets = []
+    for t_str, nu in ev_list:
+        if nu == 0:
+            continue
+        tt = types_of(t_str)
+        if len(set(tt)) == 1:
+            g = _gap_of(tt[0])
+            if g is not None and g in tr_gaps:
+                targets.append((t_str, g, tr_gaps[g]))
+    if not targets:
+        return {"targets": {}, "message": "no gap-seen unseen teams in eval set"}
+
+    with torch.no_grad():
+        Z_exec, Y_exec, pw_exec = agent._exec_anchors()
+        Z_exec = Z_exec.detach().cpu()
+        Y_exec = Y_exec.detach().cpu()
+        pw_exec = pw_exec.detach().cpu()
+        s_net = to_cpu_copy(agent._ql_s_net())
+        v_anc = s_net.embed_v(Z_exec)
+    channel = agent._channel(cpu=True)
+    actor = agent.make_eval_actor("L", None)
+    K_r = agent.K_r
+
+    out = {}
+    for t_str, gap, match_ks in targets:
+        t_types = types_of(t_str)
+        match_set = set(match_ks)
+        by_step_mass = [[] for _ in range(max_t)]
+        by_step_top1 = [[] for _ in range(max_t)]
+        end_mass, end_top1, rets = [], [], []
+        for ep in range(int(n_eval)):
+            ep_seed = eval_episode_seed(seed, t_str, ep)
+            perm = np.random.default_rng(ep_seed).permutation(len(t_types))
+            order = tuple(t_types[int(i)] for i in perm)
+            env = make_env(spec, order, stable_seed(ep_seed, "env"))
+            state = env.reset()
+            actor.reset_team(stable_seed(seed, "actor", t_str, "L", ep))
+            actor.reset_episode()
+            h_id = None
+            prev_a = torch.zeros(1, 1, agent.dom.num_actions, dtype=torch.float32)
+            L_bias = torch.zeros(1, len(Z_exec), dtype=torch.float32) if channel is not None else None
+            S_ch = channel.zero(1, len(Z_exec), torch.device("cpu")) if channel is not None else None
+            prev_obs_t = None
+            ep_ret, done, t = 0.0, False, 0
+            last_m, last_t1 = 0.0, 0.0
+            while not done:
+                obs = env.observe(state)
+                with torch.no_grad():
+                    o = torch.as_tensor(obs, dtype=torch.float32).view(1, 1, -1)
+                    if channel is not None:
+                        if prev_obs_t is not None:
+                            ll, S_ch, _ = channel.step(prev_obs_t, o[:, 0], Z_exec, S_ch)
+                            L_bias = L_bias + ll
+                        prev_obs_t = o[:, 0]
+                    h_out, h_id = s_net.encode_history(o, prev_a, h_id)
+                    _, _, w = posterior_expectation(
+                        s_net, h_out[0], Z_exec, Y_exec, pw_exec,
+                        kappa=0.0, infer_mode=agent.infer_mode, v_anc=v_anc, bias=L_bias,
+                    )
+                    w0 = w[0]
+                    m_same = float(sum(w0[k].item() for k in match_ks))
+                    top1_same = float(int(w0[:K_r].argmax().item()) in match_set)
+                if t < max_t:
+                    by_step_mass[t].append(m_same)
+                    by_step_top1[t].append(top1_same)
+                last_m, last_t1 = m_same, top1_same
+                a = actor.act(None, obs)
+                prev_a = F.one_hot(torch.tensor([[a]]), agent.dom.num_actions).float()
+                state, r, term, trunc, _ = env.step(a)
+                ep_ret += float(r)
+                done = term or trunc
+                t += 1
+            rets.append(ep_ret)
+            end_mass.append(last_m)
+            end_top1.append(last_t1)
+        out[t_str] = {
+            "gap": gap,
+            "same_gap_anchors": [tr_labels[k] for k in match_ks],
+            "mean_return": round(float(np.mean(rets)), 2),
+            "same_gap_mass_end": round(float(np.mean(end_mass)), 4),
+            "same_gap_top1_real_end": round(float(np.mean(end_top1)), 4),
+            "by_step": {
+                str(t): {
+                    "n": len(by_step_mass[t]),
+                    "mass": round(float(np.mean(by_step_mass[t])), 4),
+                    "top1_real": round(float(np.mean(by_step_top1[t])), 4),
+                }
+                for t in (0, 2, 5, 10, 20, max_t - 1) if by_step_mass[t]
+            },
+        }
+    return {"targets": out}
 
 
 def main():

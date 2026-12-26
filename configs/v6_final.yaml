@@ -101,3 +101,105 @@ poam:
   max_batch_steps: 6400
   eval_greedy: true
   save_model: true
+
+recbayes:
+  hidden: 64
+  mlp_hidden: 128
+  lr: 0.0005
+  gamma: 0.95
+  gae_lambda: 0.95
+  clip: 0.2
+  ent_coef: 0.02
+  vf_coef: 0.5
+  rollout_steps: 2048
+  ppo_epochs: 5
+  clf_steps: 300
+  clf_update_steps: 80
+  clf_warm_start: true
+  clf_batch: 64
+  clf_lr: 0.001
+  max_trajectories_per_class: 2000
+  reward_scale: 0.01
+  save_model: true
+
+gamma:
+  gamma: 0.95
+  hidden_dim: 64
+  use_rnn: true
+  use_obs_norm: true
+  use_orthogonal_init: true
+  lr: 0.0005
+  optim_eps: 0.00001
+  grad_norm_clip: 10.0
+  epochs: 5
+  n_minibatch: 1
+  eps_clip: 0.1
+  entropy_coef: 0.05
+  gae_lambda: 0.95
+  standardise_rewards: true
+  use_adv_std: true
+  clip_value_loss: false
+  batch_episodes: 128
+  max_batch_steps: 6400
+  eval_greedy: true
+  vae_train_step: 500000
+  vae_steps: 5000
+  vae_batch: 64
+  vae_lr: 0.002
+  vae_hidden: 128
+  dec_hidden: 64
+  val_every: 200
+  val_max_segs: 512
+  beta_anneal_frac: 0.5
+  z_dim: 16
+  seq_len: 100
+  beta_max: 1.0
+  kl_cap: 32.0
+  selection_mode: gamma_kl_cap
+  feat_scale: 0.25
+  save_model: true
+
+talents:
+  gamma: 0.95
+  hidden_dim: 64
+  use_rnn: true
+  use_obs_norm: true
+  use_orthogonal_init: true
+  lr: 0.0005
+  optim_eps: 0.00001
+  grad_norm_clip: 10.0
+  epochs: 5
+  n_minibatch: 1
+  eps_clip: 0.1
+  entropy_coef: 0.05
+  gae_lambda: 0.95
+  standardise_rewards: true
+  use_adv_std: true
+  clip_value_loss: false
+  batch_episodes: 128
+  max_batch_steps: 6400
+  eval_greedy: true
+  vae_train_step: 500000
+  vae_steps: 5000
+  vae_batch: 64
+  vae_lr: 0.002
+  vae_hidden: 128
+  dec_hidden: 64
+  val_every: 200
+  val_max_segs: 512
+  beta_anneal_frac: 0.5
+  z_dim: 8
+  seq_len: 50
+  beta_max: 0.05
+  selection_mode: min_val_recon
+  k_min: 2
+  k_max: 10
+  loc_dec_steps: 2500
+  loc_dec_batch: 64
+  loc_dec_lr: 0.001
+  loc_dec_eps: 0.01
+  loc_dec_gru_hidden: 32
+  regret_eta: 0.2
+  regret_clip: 1.0
+  feat_scale: 0.25
+  save_model: true

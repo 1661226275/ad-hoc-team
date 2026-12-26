@@ -10,7 +10,7 @@ import numpy as np
 from env.pursuit.dynamics import transition, NUM_ACTIONS
 from env.pursuit.local_obs import local_obs, obs_dim
 from env.pursuit.state import PursuitState
-from env.pursuit.teammates.handcoded import make_teammate
+from env.pursuit.teammates.handcoded import PursuitTeammate, make_teammate
 
 
 class AHTPursuitEnv:
@@ -18,16 +18,18 @@ class AHTPursuitEnv:
     num_actions = NUM_ACTIONS
 
     def __init__(self, team, world_size=(5, 5), view_radius=1, max_steps=150, seed=0, teammate_view="global"):
-        self.team = tuple(team)
-        self.num_teammates = len(self.team)
+        self.num_teammates = len(team)
         self.num_agents = self.num_teammates + 1
         self.world_size = tuple(world_size)
         self.view_radius = view_radius
         self.max_steps = max_steps
         self.obs_dim = obs_dim(self.num_teammates)
         self.teammate_view = teammate_view          # handcoded.py: global (default) | local | local_mem
-        self.teammates = [make_teammate(t, i + 1, self.world_size, teammate_view, view_radius)
-                          for i, t in enumerate(self.team)]
+        self.teammates = [
+            (t if isinstance(t, PursuitTeammate) else make_teammate(t, i + 1, self.world_size, teammate_view, view_radius))
+            for i, t in enumerate(team)
+        ]
+        self.team = tuple(t if isinstance(t, str) else getattr(t, "short", "GEN") for t in team)
         self._stateful = [m for m in self.teammates if m.stateful]
         self.rng = np.random.default_rng(seed)
         self.state = None
